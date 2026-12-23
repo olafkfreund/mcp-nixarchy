@@ -181,6 +181,15 @@ None yet.
 
 ## Evidence
 
+- 1: `pytest tests/ -m "not integration"` → 509 passed, with the new limit tests for flake-inputs and store
+- 1: `ruff check .`, `ruff format --check mcp_nixos tests`, `mypy mcp_nixos`, `nix build` → all exit 0
+- 2: `sh -c "cd <flake outside $HOME> && exec mcp-nixarchy"` in a FastMCP client → flake-inputs accepted, `/usr` refused with the new hint
+- 2: the same with `exec nix run github:olafkfreund/mcp-nixarchy` → flake-inputs accepted
+- O1: `pytest -k refusal_says_how` → passed
+- O2: `pytest tests/test_flake_inputs.py` → the existing HTTP tests pass unchanged
+- O3: `git diff origin/main -- mcp_nixos/server.py` → only the message changed in the rule block; `test_source_outside_cwd_and_home_rejected` passes unchanged
+- O4: `pytest -k "explicit_limit_20 or default_limit_is_500"` → passed
+
 ## Review triage
 
 - codex-plan r1: not obtained (quota_exhausted, agent-mcp run ccad91b6-8291-482a-b4ce-efdcd9811dc0)

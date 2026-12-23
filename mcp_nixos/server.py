@@ -259,7 +259,7 @@ async def nix(
         str,
         "Data source for search/info/stats/browse. One of: nixos (default), "
         "home-manager, darwin, flakes, flakehub, nixvim, nvf, nixarchy, nixarchy-docs, wiki, nix-dev, noogle, nixhub. "
-        "For action=flake-inputs, this may instead be a flake directory under cwd or $HOME; "
+        "For action=flake-inputs, this may instead be a flake directory under the server's working directory or $HOME; "
         "omit/default to use the current project. Ignored by action=store.",
     ] = "nixos",
     type: Annotated[
@@ -273,10 +273,10 @@ async def nix(
         "unstable"
     ),
     limit: Annotated[
-        int,
+        int | None,
         "Max results, 1-100. flake-inputs read and store read allow 1-2000 lines. "
-        "For those and store ls, the default (20) becomes 500.",
-    ] = 20,
+        "Omit for the default: 500 for flake-inputs and store ls/read, 20 otherwise.",
+    ] = None,
     version: Annotated[str, "Only used by action=cache. Package version (default: latest)."] = "latest",
     system: Annotated[str, "Only used by action=cache. System arch e.g. x86_64-linux. Empty for all."] = "",
 ) -> str:
@@ -340,13 +340,15 @@ async def nix(
     """
     # Limit validation: flake-inputs/store read allow up to 2000, others limited to 100
     if action == "flake-inputs" and type == "read":
-        if not 1 <= limit <= MAX_LINE_LIMIT:
+        if limit is not None and not 1 <= limit <= MAX_LINE_LIMIT:
             return error(f"Limit must be 1-{MAX_LINE_LIMIT} for flake-inputs read")
     elif action == "store" and type == "read":
-        if not 1 <= limit <= MAX_LINE_LIMIT:
+        if limit is not None and not 1 <= limit <= MAX_LINE_LIMIT:
             return error(f"Limit must be 1-{MAX_LINE_LIMIT} for store read")
-    elif not 1 <= limit <= 100:
+    elif limit is not None and not 1 <= limit <= 100:
         return error("Limit must be 1-100")
+    line_limit = limit or DEFAULT_LINE_LIMIT  # flake-inputs and store ls/read
+    limit = limit or 20
 
     # Accept `browse` as canonical, keep `options` as a legacy alias.
     # The action=options name was confusing small models (GitHub #125).
@@ -505,7 +507,12 @@ async def nix(
             roots = [os.path.realpath(os.getcwd()), os.path.realpath(os.path.expanduser("~"))]
             # Roots first, so the error never reveals whether a path outside them exists.
             if not any(resolved == r or resolved.startswith(r + os.sep) for r in roots):
-                return error("flake-inputs only reads flakes under the current directory or $HOME", "SECURITY_ERROR")
+                return error(
+                    "flake-inputs only reads flakes under the current directory or $HOME. For a flake elsewhere, "
+                    "start the server in that flake's directory (the MCP client's cwd setting, or a `cd` wrapper) "
+                    "and omit source.",
+                    "SECURITY_ERROR",
+                )
             if not os.path.isdir(resolved):
                 return error(f"Unknown source or not a flake directory: {source!r}")
             flake_dir = resolved
@@ -515,26 +522,17 @@ async def nix(
         if type not in ["list", "ls", "read", "packages"]:
             return error("Type must be one of: list, ls, read for flake-inputs")
 
-        # Handle limit for read operation
-        read_limit = limit
-        if type == "read":
-            if limit == 20:  # Default was used, apply DEFAULT_LINE_LIMIT
-                read_limit = DEFAULT_LINE_LIMIT
-            # Ensure read_limit doesn't exceed MAX_LINE_LIMIT
-            read_limit = min(read_limit, MAX_LINE_LIMIT)
-
         # Route to appropriate function
         if type == "list" or type == "packages":
             return await _flake_inputs_list(flake_dir)
         elif type == "ls":
             if not query:
                 return error("Query required for ls (input name or input:path)")
-            ls_limit = limit if limit != 20 else DEFAULT_LINE_LIMIT
-            return await _flake_inputs_ls(flake_dir, query, min(ls_limit, MAX_LINE_LIMIT))
+            return await _flake_inputs_ls(flake_dir, query, line_limit)
         elif type == "read":
             if not query:
                 return error("Query required for read (input:path format)")
-            return await _flake_inputs_read(flake_dir, query, read_limit)
+            return await _flake_inputs_read(flake_dir, query, line_limit)
         else:
             return error("Type must be one of: list, ls, read for flake-inputs")
 
@@ -555,19 +553,8 @@ async def nix(
                 'Example: {"action": "store", "type": "ls", "query": "/nix/store/<hash>-<name>"}'
             )
         if type == "ls":
-            # Match _store_read's default-promotion so a bare call returns a
-            # useful window of entries for large /nix/store directories
-            # instead of only the first 20.
-            ls_limit = limit if limit != 20 else DEFAULT_LINE_LIMIT
-            ls_limit = min(ls_limit, MAX_LINE_LIMIT)
-            return await _store_ls(query, ls_limit)
-
-        # type == "read": default limit behavior mirrors flake-inputs read.
-        read_limit = limit
-        if limit == 20:  # Default was used, apply DEFAULT_LINE_LIMIT
-            read_limit = DEFAULT_LINE_LIMIT
-        read_limit = min(read_limit, MAX_LINE_LIMIT)
-        return await _store_read(query, read_limit)
+            return await _store_ls(query, line_limit)
+        return await _store_read(query, line_limit)
 
     else:
         return error(

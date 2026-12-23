@@ -2,6 +2,7 @@
 
 import os
 import tempfile
+from unittest.mock import patch
 
 import pytest
 from mcp_nixos.server import (
@@ -12,6 +13,16 @@ from mcp_nixos.server import (
 
 # Get underlying function from MCP tool wrapper (see tests/test_flake_inputs.py).
 nix_fn = getattr(nix, "fn", nix)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["ls", "read"])
+@pytest.mark.parametrize(("args", "expected"), [({}, 500), ({"limit": 20}, 20)])
+async def test_explicit_limit_20_is_kept(kind, args, expected):
+    with patch(f"mcp_nixos.server._store_{kind}", return_value="ok") as call:
+        await nix_fn(action="store", type=kind, query="/nix/store/abc-x", **args)
+    assert call.call_args[0][1] == expected
 
 
 def _pick_real_store_dir() -> str | None:
