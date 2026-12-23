@@ -666,7 +666,10 @@ class TestChannelRevisions:
             fake_response = MagicMock()
             fake_response.status_code = 200
             fake_response.json.return_value = {"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
-            with patch("mcp_nixos.sources.base.HTTP.get", return_value=fake_response) as mock_get:
+            with (
+                patch.dict(base_mod.channel_cache.alias_targets, {}, clear=True),
+                patch("mcp_nixos.sources.base.HTTP.get", return_value=fake_response) as mock_get,
+            ):
                 rev, source = base_mod._channel_revision(
                     "25.11", "latest-46-nixos-25.11", {"25.11": "latest-46-nixos-25.11"}
                 )
@@ -694,7 +697,10 @@ class TestChannelRevisions:
             fake_response = MagicMock()
             fake_response.status_code = 200
             fake_response.json.side_effect = ValueError("not json")
-            with patch("mcp_nixos.sources.base.HTTP.get", return_value=fake_response):
+            with (
+                patch.dict(base_mod.channel_cache.alias_targets, {}, clear=True),
+                patch("mcp_nixos.sources.base.HTTP.get", return_value=fake_response),
+            ):
                 rev, source = base_mod._channel_revision(
                     "25.11", "latest-46-nixos-25.11", {"25.11": "latest-46-nixos-25.11"}
                 )
@@ -714,7 +720,10 @@ class TestChannelRevisions:
         base_mod._BRANCH_REVS.clear()
         base_mod._BRANCH_REVS["nixos-25.11"] = ("cccccccccccccccccccccccccccccccccccccccc", time.monotonic())
         try:
-            with patch("mcp_nixos.sources.base.HTTP.get") as mock_get:
+            with (
+                patch.dict(base_mod.channel_cache.alias_targets, {}, clear=True),
+                patch("mcp_nixos.sources.base.HTTP.get") as mock_get,
+            ):
                 rev, source = base_mod._channel_revision(
                     "25.11", "latest-46-nixos-25.11", {"25.11": "latest-46-nixos-25.11"}
                 )
@@ -1062,6 +1071,70 @@ class TestNixvimInternalFunctions:
         assert "plugins.telescope.enable" in result
         assert "plugins.telescope.settings" in result
         assert "plugins.lsp.enable" not in result
+
+    @patch("mcp_nixos.server.nixvim_cache.get_options")
+    def test_search_nixvim_ranks_path_matches_ahead_of_descriptions_and_deep_segments(self, mock_get_options):
+        from mcp_nixos.server import _search_nixvim
+
+        # Put >limit description-only and deep-segment matches first to verify
+        # we don't stop at the first `limit` hits and properly rank by path.
+        mock_get_options.return_value = [
+            {"name": f"colorschemes.catppuccin.opt{i}", "type": "boolean", "description": "Integrates with telescope"}
+            for i in range(5)
+        ] + [
+            {
+                "name": "colorschemes.catppuccin.settings.integrations.telescope",
+                "type": "boolean",
+                "description": "Catppuccin telescope integration",
+            },
+            {
+                "name": "plugins.alpha.enableTelescopeSupport",
+                "type": "boolean",
+                "description": "Alpha integration",
+            },
+            {
+                "name": "plugins.telescope.enable",
+                "type": "boolean",
+                "description": "Enable telescope",
+            },
+        ]
+        result = _search_nixvim("telescope", 3)
+        assert "Found 3 Nixvim options" in result
+        lines = [line for line in result.splitlines() if line.startswith("* ")]
+        assert lines == [
+            "* plugins.telescope.enable",
+            "* colorschemes.catppuccin.settings.integrations.telescope",
+            "* plugins.alpha.enableTelescopeSupport",
+        ]
+
+    @patch("mcp_nixos.server.nixvim_cache.get_options")
+    def test_search_nixvim_ignores_html_attribute_only_matches(self, mock_get_options):
+        from mcp_nixos.server import _search_nixvim
+
+        mock_get_options.return_value = [
+            {
+                "name": "plugins.other.enable",
+                "type": "boolean",
+                "description": '<p>See <a href="https://example.com/telescope">docs</a>.</p>',
+            },
+        ]
+        result = _search_nixvim("telescope", 10)
+        assert "No Nixvim options found" in result
+
+    @patch("mcp_nixos.server.nixvim_cache.get_options")
+    def test_search_nixvim_matches_html_encoded_key_names(self, mock_get_options):
+        from mcp_nixos.server import _search_nixvim
+
+        mock_get_options.return_value = [
+            {
+                "name": "globals.mapleader",
+                "type": "string",
+                "description": "<p>Sets the <code>&lt;leader&gt;</code> key for mappings.</p>",
+            },
+        ]
+        result = _search_nixvim("<leader>", 10)
+        assert "Found 1 Nixvim options" in result
+        assert "globals.mapleader" in result
 
     @patch("mcp_nixos.server.nixvim_cache.get_options")
     @pytest.mark.asyncio

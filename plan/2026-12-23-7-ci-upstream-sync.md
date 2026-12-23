@@ -182,12 +182,16 @@ A later sync must then revert that revert first.
 
 ## Deviations
 
-None yet.
+- Step 2: accepting both sides of `pyproject.toml` declared the hatch `wheel` table twice, which is invalid TOML. Upstream's `core-metadata-version` now sits in the fork's table.
 
 ## Evidence
 
 - 1: `pytest tests/test_nixarchy.py -k github --no-cov -rs` → 2 passed, 1 skipped (GitHub API rate limit exceeded, a real 403)
 - O1: `pytest tests/test_nixarchy.py -k github --no-cov -rs` → the live 403 gives a skip, exit 0
+- 2: `pytest tests/ -m "not integration"` → 499 passed; `pytest tests/ -m integration` → 78 passed, 1 skipped (rate limit)
+- 2: `nix build`, `nix flake check`, `nix flake show --all-systems`, ruff check, ruff format, mypy → all exit 0
+- 2: `timeout 10s ./result/bin/mcp-nixarchy < /dev/null` → exit 0
+- O4: `find -L result -name SKILL.md` → 3 bundled skills in the built package
 
 ## Review triage
 

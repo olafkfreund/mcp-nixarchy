@@ -173,6 +173,7 @@ class TestParseHtmlOptions:
                 "name": "programs.git.enable",
                 "description": "Whether to enable Git.",
                 "type": "boolean",
+                "default": "false",
             },
             {
                 "name": "accounts.email.accounts.<name>.primary",
@@ -659,6 +660,30 @@ class TestChannelCache:
         resolved = cache.get_resolved()
         assert resolved == {"unstable": "latest-48-nixos-unstable"}
 
+    def test_list_aliases_records_backing_index_for_indexed_commit(self):
+        """`_cat/aliases` backing index carries the indexed commit SHA."""
+        from mcp_nixos.sources.base import _channel_revision
+
+        sha = "f13cc2263db2091fb4650f8029eb334455cbde33"
+        mock_resp = Mock(status_code=200)
+        mock_resp.json.return_value = [
+            {"alias": "latest-53-nixos-unstable", "index": f"nixos-53-unstable-{sha}"},
+        ]
+        cache = ChannelCache()
+        with patch("mcp_nixos.caches.HTTP.get", return_value=mock_resp):
+            aliases = cache._list_aliases()
+
+        assert aliases == ["latest-53-nixos-unstable"]
+        assert cache.alias_targets["latest-53-nixos-unstable"] == f"nixos-53-unstable-{sha}"
+
+        with patch("mcp_nixos.sources.base.channel_cache", cache):
+            rev, source = _channel_revision(
+                "unstable",
+                "latest-53-nixos-unstable",
+                {"unstable": "latest-53-nixos-unstable"},
+            )
+        assert (rev, source) == (sha, "indexed")
+
 
 @pytest.mark.unit
 class TestChannelValidation:
@@ -764,6 +789,100 @@ class TestWikiFunctions:
         result = _search_wiki("test", 10)
         assert "<span" not in result
         assert "highlighted" in result
+
+    @patch("mcp_nixos.sources.wiki.HTTP.get")
+    def test_search_wiki_filters_translations_redirects_and_cleans_wikitext(self, mock_get):
+        """Translated subpages and redirect stubs are dropped; wikitext artifacts are cleaned."""
+        from mcp_nixos.server import _search_wiki
+
+        mock_resp = Mock()
+        mock_resp.json.return_value = {
+            "query": {
+                "pages": {
+                    "6984": {"pageid": 6984, "title": "Package installation", "redirect": ""},
+                },
+                "search": [
+                    {"title": "Package installation", "snippet": "", "wordcount": 5},
+                    {
+                        "title": "Nvidia",
+                        "snippet": '#REDIRECT [[<span class="searchmatch">NVIDIA</span>]]',
+                        "wordcount": 2,
+                    },
+                    {"title": "Flakes/zh", "snippet": "Translated page", "wordcount": 1500},
+                    {"title": "Flakes/fr", "snippet": "Translated page", "wordcount": 1500},
+                    {
+                        "title": "Flakes",
+                        "snippet": "...ber=13.8|title=Experimental Features|subsection=xp-feature-flakes",
+                        "wordcount": 3500,
+                    },
+                    {
+                        "title": "NVIDIA",
+                        "snippet": (
+                            "...ipedia:Imperative|imperative]] &amp;mdash; "
+                            "&lt;!--T:4--&gt; See [[OpenGL|Graphics]] and "
+                            "=== Kernel modules === with &lt;code&gt;drivers&lt;/code&gt;."
+                        ),
+                        "wordcount": 3500,
+                    },
+                ],
+            }
+        }
+        mock_resp.raise_for_status = Mock()
+        mock_get.return_value = mock_resp
+
+        result = _search_wiki("nvidia", 5)
+        assert "Found 2 wiki articles" in result
+        assert "* Flakes\n" in result
+        assert "* NVIDIA\n" in result
+        assert "Package installation" not in result
+        assert "Flakes/zh" not in result
+        assert "Flakes/fr" not in result
+        assert "#REDIRECT" not in result
+        assert "subsection=" not in result
+        assert "<!--T:4-->" not in result
+        assert "&mdash;" not in result
+        assert "<code>" not in result
+        assert "...imperative — See Graphics and Kernel modules with drivers." in result
+
+    @patch("mcp_nixos.sources.wiki.HTTP.get")
+    def test_info_wiki_strips_tvar_translate_markup(self, mock_get):
+        """Wiki info strips Translate-extension <tvar> tags cleanly."""
+        from mcp_nixos.server import _info_wiki
+
+        mock_resp = Mock()
+        mock_resp.json.return_value = {
+            "parse": {
+                "title": "NixOS",
+                "text": {"*": "<p>Released in 2013&lt;tvar name=ref&gt; &lt;/tvar&gt;.</p>"},
+            }
+        }
+        mock_resp.raise_for_status = Mock()
+        mock_get.return_value = mock_resp
+
+        result = _info_wiki("NixOS")
+        assert "<tvar" not in result
+        assert "</tvar>" not in result
+        assert "Released in 2013." in result
+
+    @patch("mcp_nixos.sources.wiki.HTTP.get")
+    def test_search_wiki_falls_back_when_all_results_filtered(self, mock_get):
+        """If every hit is a redirect or translation, fall back instead of returning empty."""
+        from mcp_nixos.server import _search_wiki
+
+        mock_resp = Mock()
+        mock_resp.json.return_value = {
+            "query": {
+                "search": [
+                    {"title": "Nvidia", "snippet": "#REDIRECT [[NVIDIA]]", "wordcount": 2},
+                ]
+            }
+        }
+        mock_resp.raise_for_status = Mock()
+        mock_get.return_value = mock_resp
+
+        result = _search_wiki("Nvidia", 5)
+        assert "Found 1 wiki articles" in result
+        assert "* Nvidia" in result
 
     @patch("mcp_nixos.sources.wiki.HTTP.get")
     def test_info_wiki_success(self, mock_get):
@@ -911,6 +1030,15 @@ class TestNixDevFunctions:
 
         # Stems shorter than the minimum never match by prefix ("1m" vs "1mb").
         assert "No nix.dev documentation found" in _search_nixdev("1mb", 10)
+
+        # Nonsense words sharing only a short 3-char prefix ("non" vs "nonsensezz") must not match.
+        nixdev_cache.index = {
+            "docnames": ["guides/other"],
+            "titles": ["Other"],
+            "terms": {"non": [0], "deriv": [0]},
+            "titleterms": {},
+        }
+        assert "No nix.dev documentation found" in _search_nixdev("nonsensezz", 10)
 
     @patch("mcp_nixos.caches.HTTP.get")
     def test_search_nixdev_partial_matches_rank_below_exact(self, mock_get):
@@ -1402,6 +1530,99 @@ class TestNoogleFunctions:
         assert "Source:" in result
 
     @patch("mcp_nixos.caches.HTTP.get")
+    def test_info_noogle_includes_definition_and_normalizes_source_position(self, mock_get):
+        """Issue #223 + source position drift: surface lambda_expr/attr_expr and real position fields."""
+        from mcp_nixos.server import _info_noogle, noogle_cache
+
+        store_file = (
+            "/nix/store/fn8057b9ah2hpjcb1yrzfv1fvq2vkfbi-source/pkgs/build-support/trivial-builders/default.nix"
+        )
+        mock_resp = Mock()
+        mock_resp.json.return_value = {
+            "data": [
+                {
+                    "meta": {
+                        "title": "pkgs.writeShellApplication",
+                        "path": ["pkgs", "writeShellApplication"],
+                        "aliases": [],
+                        "attr_position": {"file": store_file, "line": 275},
+                        "attr_expr": "writeShellApplication",
+                        "lambda_position": {"file": store_file, "line": 276},
+                        "lambda_expr": "{ name, text, runtimeInputs ? [ ] }: writeTextFile { inherit name text; }",
+                    },
+                    "content": {
+                        "content": "or https://nixos.org/manual/nixpkgs/unstable/#trivial-builder-writeShellApplication",
+                    },
+                },
+                {
+                    "meta": {
+                        "title": "lib.attrsets.mapAttrs",
+                        "path": ["lib", "attrsets", "mapAttrs"],
+                        "aliases": [],
+                        "attr_expr": "mapAttrs = builtins.mapAttrs;",
+                        "lambda_expr": None,
+                    },
+                    "content": {
+                        "content": "Apply a function.",
+                        "source": {
+                            "position": {
+                                "file": "/nix/store/abc123-source/lib/attrsets.nix",
+                                "line": 1010,
+                            }
+                        },
+                    },
+                },
+            ],
+            "builtinTypes": {},
+        }
+        mock_resp.raise_for_status = Mock()
+        mock_get.return_value = mock_resp
+        noogle_cache._data = None
+        noogle_cache._builtin_types = None
+
+        res1 = _info_noogle("pkgs.writeShellApplication")
+        assert "Definition:\n{ name, text, runtimeInputs ? [ ] }: writeTextFile { inherit name text; }" in res1
+        assert "Source: pkgs/build-support/trivial-builders/default.nix:276" in res1
+        assert "/nix/store/" not in res1
+
+        res2 = _info_noogle("lib.attrsets.mapAttrs")
+        assert "Definition:\nmapAttrs = builtins.mapAttrs;" in res2
+        assert "Source: lib/attrsets.nix:1010" in res2
+
+    @patch("mcp_nixos.caches.HTTP.get")
+    def test_info_noogle_preserves_placeholders_and_code_blocks(self, mock_get):
+        """Noogle content is Markdown; angle-bracket placeholders and fenced code blocks must not be mangled."""
+        from mcp_nixos.server import _info_noogle, noogle_cache
+
+        md = (
+            'Create a `"-D<feature>:STRING=<value>"` string for `<nixpkgs>`.\n\n'
+            "```nix\n"
+            "mapAttrs (name: value: name)\n"
+            '  { x = "foo"; }\n'
+            "```"
+        )
+        mock_resp = Mock()
+        mock_resp.json.return_value = {
+            "data": [
+                {
+                    "meta": {"title": "lib.cmakeFeature", "path": ["lib", "cmakeFeature"], "aliases": []},
+                    "content": {"content": md},
+                }
+            ],
+            "builtinTypes": {},
+        }
+        mock_resp.raise_for_status = Mock()
+        mock_get.return_value = mock_resp
+        noogle_cache._data = None
+        noogle_cache._builtin_types = None
+
+        result = _info_noogle("lib.cmakeFeature")
+        assert "<feature>" in result
+        assert "<value>" in result
+        assert "<nixpkgs>" in result
+        assert '```nix\nmapAttrs (name: value: name)\n  { x = "foo"; }\n```' in result
+
+    @patch("mcp_nixos.caches.HTTP.get")
     def test_info_noogle_not_found(self, mock_get):
         """Test Noogle function not found."""
         from mcp_nixos.server import _info_noogle, noogle_cache
@@ -1562,6 +1783,113 @@ class TestNoogleFunctions:
         result = _search_noogle("builtins.mapAttrs", 10)
         assert "lib.attrsets.mapAttrs" in result
         assert "builtins.mapAttrs" in result
+
+    @patch("mcp_nixos.caches.HTTP.get")
+    def test_noogle_categories_group_two_segment_namespaces_and_partial_applications(self, mock_get):
+        """Two-segment paths like builtins.map group under builtins; partial applications use attr_expr."""
+        from mcp_nixos.server import _browse_noogle_options, _info_noogle, _stats_noogle, noogle_cache
+
+        mock_resp = Mock()
+        mock_resp.json.return_value = {
+            "data": [
+                {"meta": {"path": ["builtins", "map"]}, "content": {}},
+                {"meta": {"path": ["builtins", "filter"]}, "content": {}},
+                {
+                    "meta": {
+                        "path": ["pkgs", "beamPackages", "buildMix"],
+                        "count_applied": 1,
+                        "attr_position": {"file": "/nix/store/abc-source/pkgs/beam/default.nix", "line": 42},
+                        "lambda_position": {"file": "/nix/store/abc-source/pkgs/stdenv/generic.nix", "line": 99},
+                        "attr_expr": "buildMix = callPackage ./build-mix.nix { };",
+                        "lambda_expr": "fpargs: transformDrv (constructDrv ...)",
+                    },
+                    "content": {},
+                },
+            ],
+            "builtinTypes": {},
+        }
+        mock_resp.raise_for_status = Mock()
+        mock_get.return_value = mock_resp
+        noogle_cache._data = None
+        noogle_cache._builtin_types = None
+
+        stats = _stats_noogle()
+        assert "* Categories: 2" in stats
+        browse = _browse_noogle_options("")
+        assert "* builtins (2 functions)" in browse
+        assert "* pkgs.beamPackages (1 functions)" in browse
+        assert "builtins.map" not in browse
+
+        info = _info_noogle("pkgs.beamPackages.buildMix")
+        assert "buildMix = callPackage ./build-mix.nix { };" in info
+        assert "transformDrv" not in info
+        assert "Source: pkgs/beam/default.nix:42" in info
+
+    @patch("mcp_nixos.sources.flakes.HTTP.post")
+    def test_flakes_search_honors_limit_and_handles_404(self, mock_post):
+        """Flake search caps unique flakes at limit and catches HTTP 404 responses."""
+        from mcp_nixos.sources.flakes import _search_flakes
+
+        mock_resp = Mock()
+        mock_resp.raise_for_status = Mock()
+        mock_resp.json.return_value = {
+            "hits": {
+                "total": {"value": 3},
+                "hits": [
+                    {
+                        "_source": {
+                            "flake_name": f"flake-{i}",
+                            "package_attr_name": "default",
+                            "flake_resolved": {"owner": "org", "repo": f"repo-{i}"},
+                        }
+                    }
+                    for i in range(3)
+                ],
+            }
+        }
+        mock_post.return_value = mock_resp
+
+        result = _search_flakes("flake", 2)
+        assert "2 unique flakes" in result
+        assert result.count("* flake-") == 2
+
+        err_resp = Mock(status_code=404)
+        err_resp.__bool__ = lambda self: False
+        http_err = requests.HTTPError("404 Not Found", response=err_resp)
+        mock_post.return_value = Mock(raise_for_status=Mock(side_effect=http_err))
+        err_result = _search_flakes("flake", 2)
+        assert "Flake indices not found" in err_result
+
+    @pytest.mark.asyncio
+    async def test_nixhub_unknown_version_and_platform_consistency(self):
+        """cache reports missing version distinctly; nixhub info unions Platforms with Store Paths."""
+        from mcp_nixos.sources.nixhub import _check_binary_cache, _info_nixhub
+
+        not_found_resp = Mock(status_code=404)
+        with patch("mcp_nixos.sources.nixhub.HTTP.get", return_value=not_found_resp):
+            err = await _check_binary_cache("hello", "99.99.99")
+        assert "Package 'hello' version '99.99.99' not found" in err
+
+        pkg_payload = [
+            {
+                "name": "hello",
+                "version": "2.12.3",
+                "platforms": ["aarch64-linux", "x86_64-linux"],
+                "systems": {"x86_64-darwin": {"programs": ["hello"]}},
+            }
+        ]
+        resolve_payload = {
+            "systems": {
+                "x86_64-darwin": {"outputs": [{"default": True, "path": "/nix/store/aaa-hello"}]},
+                "x86_64-linux": {"outputs": [{"default": True, "path": "/nix/store/bbb-hello"}]},
+            }
+        }
+        with (
+            patch("mcp_nixos.sources.nixhub._fetch_nixhub_pkg", return_value=(None, pkg_payload)),
+            patch("mcp_nixos.sources.nixhub._fetch_nixhub_resolve_sync", return_value=resolve_payload),
+        ):
+            info = await _info_nixhub("hello")
+        assert "Platforms: aarch64-linux, x86_64-darwin, x86_64-linux" in info
 
 
 @pytest.mark.unit

@@ -7,8 +7,9 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -68,6 +69,10 @@ class ChannelCache:
         # are what channel resolution needs, counts are display-only. A partial
         # `_count` failure must not shrink the set of channels we can resolve.
         self.alias_names: list[str] | None = None
+        # Backing index name per alias (e.g. `latest-53-nixos-unstable` ->
+        # `nixos-53-unstable-<40-hex-sha>`), which carries the exact indexed
+        # nixpkgs commit SHA.
+        self.alias_targets: dict[str, str] = {}
         # Highest-generation flake alias seen by the last successful probe.
         self.flake_index: str | None = None
         # Aliases whose `_count` came back 200 with zero documents. Hydra
@@ -99,6 +104,7 @@ class ChannelCache:
             return
         self._rollover_at = None
         self.alias_names = None
+        self.alias_targets = {}
         self.flake_index = None
         self.available_channels = None
         self.resolved_channels = None
@@ -193,7 +199,19 @@ class ChannelCache:
         except Exception:
             return []
 
-        names = [str(entry.get("alias", "")) for entry in entries if isinstance(entry, dict)]
+        names: list[str] = []
+        targets: dict[str, str] = {}
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            alias = str(entry.get("alias", ""))
+            if not alias:
+                continue
+            names.append(alias)
+            backing_index = entry.get("index")
+            if isinstance(backing_index, str) and backing_index:
+                targets[alias] = backing_index
+        self.alias_targets = targets
         # Record the flake alias from the same response so flake queries do
         # not need a probe of their own.
         flake_aliases = [(int(m.group(1)), name) for name in names if (m := self._FLAKE_ALIAS_RE.match(name))]
@@ -406,44 +424,142 @@ nixvim_cache = NixvimCache()
 class NvfCache:
     """Cache NVF's canonical ``vim.*`` options from its published docs."""
 
+    _CHUNK_WORKERS = 8
+    _BLOCK_TAGS = frozenset(
+        {"p", "div", "li", "pre", "blockquote", "tr", "dt", "dd", "br", "h1", "h2", "h3", "h4", "h5", "h6"}
+    )
+
     def __init__(self) -> None:
         self.options: list[NvfOption] | None = None
         self._init_lock = threading.Lock()
 
-    @staticmethod
-    def _extract_text(option: Tag, selector: str, label: str = "") -> str:
-        """Extract a field as readable plain text, preserving code blocks."""
-        field = option.select_one(selector)
-        if field is None:
+    @classmethod
+    def _collect_text_parts(cls, node: Tag, parts: list[tuple[bool, str]]) -> None:
+        """Collect (is_pre, text) segments without splitting inline highlight spans."""
+        if node.name == "pre":
+            raw = node.get_text("").replace("\xa0", " ")
+            text = "\n".join(line.rstrip() for line in raw.splitlines()).strip("\n")
+            if text:
+                parts.append((True, text))
+            return
+
+        if node.name == "br":
+            return
+
+        has_block_descendant = any(
+            isinstance(child, Tag) and (child.name in cls._BLOCK_TAGS or child.find(cls._BLOCK_TAGS) is not None)
+            for child in node.children
+        )
+        if not has_block_descendant:
+            text = " ".join(node.get_text("").replace("\xa0", " ").split())
+            if text:
+                parts.append((False, text))
+            return
+
+        inline_buf: list[str] = []
+        for child in node.children:
+            if isinstance(child, Tag) and (child.name in cls._BLOCK_TAGS or child.find(cls._BLOCK_TAGS) is not None):
+                if inline_buf:
+                    text = " ".join("".join(inline_buf).replace("\xa0", " ").split())
+                    if text:
+                        parts.append((False, text))
+                    inline_buf.clear()
+                cls._collect_text_parts(child, parts)
+            else:
+                inline_buf.append(child.get_text("") if isinstance(child, Tag) else str(child))
+        if inline_buf:
+            text = " ".join("".join(inline_buf).replace("\xa0", " ").split())
+            if text:
+                parts.append((False, text))
+
+    @classmethod
+    def _tag_text(cls, field: Tag) -> str:
+        """Extract an element as readable plain text, preserving code blocks."""
+        parts: list[tuple[bool, str]] = []
+        cls._collect_text_parts(field, parts)
+        if not parts:
             return ""
+        joiner = "\n" if any(is_pre for is_pre, _ in parts) else " "
+        return joiner.join(text for _, text in parts).strip()
 
-        preserve_lines = field.find("pre") is not None
-        separator = "\n" if preserve_lines else " "
-        value = field.get_text(separator=separator, strip=True)
-        if label and value.startswith(label):
-            value = value[len(label) :].lstrip()
+    @classmethod
+    def _extract_text(cls, option: Tag, selector: str) -> str:
+        """Extract a field by class selector."""
+        field = option.select_one(selector)
+        return "" if field is None else cls._tag_text(field)
 
-        if preserve_lines:
-            return "\n".join(line.rstrip() for line in value.splitlines()).strip()
-        return " ".join(value.split())
+    @classmethod
+    def _extract_detail(cls, option: Tag, label: str) -> str:
+        """Extract a ``dl.option-details`` value by its ``dt`` label."""
+        for dt in option.select("dl.option-details dt"):
+            if dt.get_text(" ", strip=True) == label:
+                dd = dt.find_next_sibling("dd")
+                if isinstance(dd, Tag):
+                    return cls._tag_text(dd)
+        return ""
+
+    @staticmethod
+    def _option_index(soup: BeautifulSoup) -> set[str] | None:
+        """Extract canonical option names from the chunk index."""
+        for script in soup.find_all("script"):
+            text = script.get_text().strip()
+            if not text.startswith("{"):
+                continue
+            try:
+                data = json.loads(text)
+            except ValueError:
+                continue
+            chunks = data.get("option_chunks") if isinstance(data, dict) else None
+            if isinstance(chunks, dict):
+                return {
+                    key.removeprefix("option-") for key in chunks if isinstance(key, str) and key.startswith("option-")
+                }
+        return None
+
+    @staticmethod
+    def _chunk_urls(soup: BeautifulSoup) -> list[str]:
+        """Collect the lazy-render option chunk URLs declared by a document."""
+        origin = urlsplit(NVF_OPTIONS_URL)
+        urls: dict[str, None] = {}
+        for loader in soup.select(".options-chunk[data-src]"):
+            src = loader.get("data-src")
+            if isinstance(src, str) and src:
+                url = urljoin(NVF_OPTIONS_URL, src)
+                parsed = urlsplit(url)
+                if (parsed.scheme, parsed.netloc) != (origin.scheme, origin.netloc):
+                    raise APIError(f"Refusing cross-origin NVF options chunk: {url}")
+                urls[url] = None
+        return list(urls)
+
+    @staticmethod
+    def _fetch_document(url: str) -> bytes:
+        response = HTTP.get(url, timeout=30)
+        response.raise_for_status()
+        return response.content
 
     @classmethod
     def _parse_options(cls, html: bytes | str) -> list[NvfOption]:
-        """Parse normalized NVF option records from ``options.html``."""
+        """Parse option records from an NVF document or chunk."""
         soup = BeautifulSoup(html, "html.parser")
         options: list[NvfOption] = []
 
-        for option in soup.select(".options-container .option"):
+        for option in soup.select(".option"):
             anchor = option.select_one(".option-name .option-anchor")
             if anchor is None:
                 continue
 
-            name = anchor.get_text(" ", strip=True)
+            # The id is canonical: wildcards render ``*`` in anchor text but ``_`` in id/index.
+            option_id = option.get("id")
+            name = (
+                option_id.removeprefix("option-")
+                if isinstance(option_id, str) and option_id.startswith("option-")
+                else "".join(anchor.stripped_strings)
+            )
             if name != "vim" and not name.startswith("vim."):
                 continue
 
             declarations: list[str] = []
-            for declaration in option.select(".option-declared a[href]"):
+            for declaration in option.select("dl.option-sources a[href]"):
                 href = declaration.get("href")
                 if isinstance(href, str):
                     declarations.append(urljoin(NVF_OPTIONS_URL, href))
@@ -459,10 +575,10 @@ class NvfCache:
             options.append(
                 {
                     "name": name,
-                    "type": cls._extract_text(option, ".option-type", "Type:"),
+                    "type": cls._extract_detail(option, "Type"),
                     "description": cls._extract_text(option, ".option-description"),
-                    "default": cls._extract_text(option, ".option-default", "Default:"),
-                    "example": cls._extract_text(option, ".option-example", "Example:"),
+                    "default": cls._extract_detail(option, "Default"),
+                    "example": cls._extract_detail(option, "Example"),
                     "declarations": declarations,
                     "url": option_url,
                 }
@@ -480,11 +596,33 @@ class NvfCache:
                 return self.options
 
             try:
-                response = HTTP.get(NVF_OPTIONS_URL, timeout=30)
-                response.raise_for_status()
-                options = self._parse_options(response.content)
+                document = self._fetch_document(NVF_OPTIONS_URL)
+                soup = BeautifulSoup(document, "html.parser")
+                chunk_urls = self._chunk_urls(soup)
+                expected = self._option_index(soup)
+                if chunk_urls and not expected:
+                    raise APIError("Failed to parse NVF options: chunk index missing or empty")
+                with ThreadPoolExecutor(max_workers=self._CHUNK_WORKERS) as executor:
+                    chunks = list(executor.map(self._fetch_document, chunk_urls))
+
+                options: list[NvfOption] = []
+                seen: set[str] = set()
+                for body in [document, *chunks]:
+                    for option in self._parse_options(body):
+                        if option["name"] in seen:
+                            continue
+                        seen.add(option["name"])
+                        options.append(option)
+
                 if not options:
                     raise APIError("Failed to parse NVF options: no canonical vim.* options found")
+
+                missing = (expected or set()) - seen
+                if missing:
+                    raise APIError(
+                        f"Failed to parse NVF options: {len(missing)} indexed options missing "
+                        f"(e.g. {sorted(missing)[0]})"
+                    )
 
                 self.options = options
                 return self.options
