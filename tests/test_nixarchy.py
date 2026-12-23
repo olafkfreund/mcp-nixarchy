@@ -40,11 +40,9 @@ def fresh_cache(tmp_path, monkeypatch):
     path = tmp_path / "options.json"
     path.write_text(json.dumps(OPTIONS))
     monkeypatch.setenv("MCP_NIXARCHY_OPTIONS", str(path))
-    nixarchy_options_cache.options = None
-    nixarchy_options_cache.origin = ""
+    nixarchy_options_cache.__init__()
     yield path
-    nixarchy_options_cache.options = None
-    nixarchy_options_cache.origin = ""
+    nixarchy_options_cache.__init__()
 
 
 @pytest.mark.unit
@@ -148,6 +146,23 @@ def test_older_raw_values_and_bad_entries(monkeypatch, tmp_path):
 def test_missing_path_not_available(monkeypatch, tmp_path):
     monkeypatch.setenv("MCP_NIXARCHY_OPTIONS", str(tmp_path / "missing.json"))
     assert "not available" in _search_nixarchy_options("nixarchy", 5)
+
+
+@pytest.mark.unit
+def test_failed_options_download_is_not_repeated_for_a_minute(monkeypatch):
+    monkeypatch.setenv("MCP_NIXARCHY_OPTIONS", "https://options.test/options.json")
+    good = MagicMock()
+    good.json.return_value = OPTIONS
+    with (
+        patch("mcp_nixos.caches.HTTP.get", side_effect=[requests.ConnectionError("offline"), good]) as get,
+        patch("mcp_nixos.caches.time.monotonic", return_value=1000.0) as clock,
+    ):
+        first = _search_nixarchy_options("nixarchy", 5)
+        assert "offline" in first
+        assert _search_nixarchy_options("nixarchy", 5) == first
+        assert get.call_count == 1
+        clock.return_value = 1061.0
+        assert "programs.nixarchy.enable" in _search_nixarchy_options("nixarchy", 5)
 
 
 @pytest.fixture

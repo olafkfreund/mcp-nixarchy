@@ -270,6 +270,9 @@ None yet.
 
 ## Evidence
 
+- 1 red: `pytest --no-cov tests/test_html_sources.py tests/test_nixarchy.py -m "not integration"` → 5 failed, 58 passed (the five new cooldown tests)
+- 1: the same command → 63 passed
+
 ## Review triage
 
 - codex-plan r1: not obtained (quota_exhausted, agent-mcp run bbbea677-b244-458e-addf-f06e16b11e0a)

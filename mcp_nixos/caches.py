@@ -31,6 +31,7 @@ from .config import (
     NOOGLE_API,
     NVF_OPTIONS_URL,
     APIError,
+    DocumentParseError,
 )
 from .utils import HTTP, parse_html_options
 
@@ -654,6 +655,8 @@ class HtmlOptionsCache:
         self.options: list[dict[str, str]] | None = None
         self.origin = ""  # where the data came from; only set by sources with several locations
         self._init_lock = threading.Lock()
+        self._failed_at: float | None = None
+        self._failure: APIError | DocumentParseError | None = None
 
     def _load(self) -> list[dict[str, str]]:
         return parse_html_options(self.url, limit=None)
@@ -667,9 +670,17 @@ class HtmlOptionsCache:
             if self.options is not None:
                 return self.options
 
-            options = self._load()
-            if not options:
-                raise APIError(f"Failed to parse {self.display_name} options: no options found")
+            if self._failed_at is not None and self._failure is not None:
+                if time.monotonic() - self._failed_at < _FAILURE_COOLDOWN:
+                    raise type(self._failure)(str(self._failure))
+            try:
+                options = self._load()
+                if not options:
+                    raise APIError(f"Failed to parse {self.display_name} options: no options found")
+            except (APIError, DocumentParseError) as exc:
+                self._failed_at = time.monotonic()
+                self._failure = exc
+                raise
 
             self.options = options
             return self.options
