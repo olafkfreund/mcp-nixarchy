@@ -1,5 +1,23 @@
 # Changelog
 
+## [3.3.0](https://github.com/olafkfreund/mcp-nixarchy/compare/v3.2.1...v3.3.0) (2026-12-23)
+
+
+### Features
+
+* **skills:** expose scoped Agent Skills over MCP (SEP-2640) ([#232](https://github.com/olafkfreund/mcp-nixarchy/issues/232)) ([ad68af6](https://github.com/olafkfreund/mcp-nixarchy/commit/ad68af604137fbcb8c810c461722543dc632ce2a))
+* sync upstream mcp-nixos v3.2.0 ([#8](https://github.com/olafkfreund/mcp-nixarchy/issues/8)) ([dfeb266](https://github.com/olafkfreund/mcp-nixarchy/commit/dfeb266c456fd670ff70f8685be1bdae9a36176a))
+* sync upstream mcp-nixos v3.2.0 and fix red CI ([dfeb266](https://github.com/olafkfreund/mcp-nixarchy/commit/dfeb266c456fd670ff70f8685be1bdae9a36176a))
+
+
+### Bug Fixes
+
+* add read-only hint to tools ([#225](https://github.com/olafkfreund/mcp-nixarchy/issues/225)) ([3109f57](https://github.com/olafkfreund/mcp-nixarchy/commit/3109f572305e4c2f6eb126b209f57a0001af3c0a))
+* improve Nixvim/NixOS ranking, Noogle output, NVF code parsing, and Wiki search ([#227](https://github.com/olafkfreund/mcp-nixarchy/issues/227)) ([7dccc61](https://github.com/olafkfreund/mcp-nixarchy/commit/7dccc610fc9ed612fe4749ce304a6e45265cef2c))
+* **nix:** stop the fastmcp4 extension from probing mcp-types ([#219](https://github.com/olafkfreund/mcp-nixarchy/issues/219)) ([a0fb7ab](https://github.com/olafkfreund/mcp-nixarchy/commit/a0fb7ab7701d8aff179199536b7c2574ef05507a))
+* parse NVF's chunked options document ([#218](https://github.com/olafkfreund/mcp-nixarchy/issues/218)) ([08f2f19](https://github.com/olafkfreund/mcp-nixarchy/commit/08f2f19713d9f2c13d7e0c774da44b3cb1099060))
+* resolve HTML option parsing, channel commit, source accuracy issues, and add client setup docs ([#229](https://github.com/olafkfreund/mcp-nixarchy/issues/229)) ([fe239f9](https://github.com/olafkfreund/mcp-nixarchy/commit/fe239f95a101f9cf01f87469326a79cf972d55cc))
+
 ## [3.2.1](https://github.com/olafkfreund/mcp-nixarchy/compare/v3.2.0...v3.2.1) (2026-10-25)
 
 
