@@ -1,6 +1,8 @@
 """Tests for the nixarchy options and manual sources."""
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -174,10 +176,9 @@ def docs_dir(tmp_path, monkeypatch):
     (manual / "big.md").write_text("# Big page\n" + "\n".join(f"line {i}" for i in range(600)))
     (tmp_path / "docs" / "llms.txt").write_text("# nixarchy\n\nIndex of the manual.\n")
     monkeypatch.setenv("MCP_NIXARCHY_DOCS", str(tmp_path / "docs"))
-    nixarchy_docs_cache.pages = None
+    nixarchy_docs_cache.__init__()
     yield tmp_path / "docs"
-    nixarchy_docs_cache.pages = None
-    nixarchy_docs_cache.origin = ""
+    nixarchy_docs_cache.__init__()
 
 
 @pytest.mark.unit
@@ -209,7 +210,7 @@ def test_docs_info_truncates_and_suggests(docs_dir):
 @pytest.mark.unit
 def test_docs_github_fallback(monkeypatch):
     monkeypatch.delenv("MCP_NIXARCHY_DOCS", raising=False)
-    nixarchy_docs_cache.pages = None
+    nixarchy_docs_cache.__init__()
     listing = MagicMock()
     listing.json.return_value = [
         {"name": "ai.md", "download_url": "https://raw.test/ai.md"},
@@ -235,15 +236,72 @@ def test_docs_github_fallback(monkeypatch):
         assert "GitHub olafkfreund/nixarchy" in result
         assert sorted(nixarchy_docs_cache.pages or {}) == ["ai", "gaming"]
     finally:
-        nixarchy_docs_cache.pages = None
-        nixarchy_docs_cache.origin = ""
+        nixarchy_docs_cache.__init__()
+
+
+@pytest.fixture
+def github_docs(monkeypatch):
+    """Serve the manual from a fake GitHub; tests change `replies` (url ending -> text, response or error)."""
+    monkeypatch.delenv("MCP_NIXARCHY_DOCS", raising=False)
+    listing = MagicMock()
+    listing.json.return_value = [{"name": n, "download_url": f"https://raw.test/{n}"} for n in ("ai.md", "gaming.md")]
+    replies = {
+        "/contents/docs/manual": listing,
+        "/ai.md": "# AI\nmcp",
+        "/gaming.md": "# Gaming\nsteam",
+        "/llms.txt": MagicMock(status_code=404, **{"raise_for_status.side_effect": requests.HTTPError("404")}),
+    }
+
+    def fake_get(url, **_kw):
+        reply = next(r for ending, r in replies.items() if url.endswith(ending))
+        if isinstance(reply, Exception):
+            raise reply
+        return MagicMock(status_code=200, text=reply) if isinstance(reply, str) else reply
+
+    nixarchy_docs_cache.__init__()
+    with (
+        patch("mcp_nixos.caches.os.path.isdir", return_value=False),
+        patch("mcp_nixos.caches.HTTP.get", side_effect=fake_get) as get,
+    ):
+        yield MagicMock(replies=replies, get=get)
+    nixarchy_docs_cache.__init__()
+
+
+OFFLINE = requests.ConnectionError("offline")
+
+
+@pytest.mark.unit
+def test_failed_manual_download_is_not_repeated_for_a_minute(github_docs):
+    listing = github_docs.replies["/contents/docs/manual"]
+    github_docs.replies["/contents/docs/manual"] = OFFLINE
+    with patch("mcp_nixos.caches.time.monotonic", return_value=1000.0) as clock:
+        first = _search_nixarchy_docs("mcp", 5)
+        assert "offline" in first
+        github_docs.replies["/contents/docs/manual"] = listing
+        assert _search_nixarchy_docs("mcp", 5) == first
+        assert github_docs.get.call_count == 1
+        clock.return_value = 1061.0
+        assert "* ai — AI" in _search_nixarchy_docs("mcp", 5)
+
+
+@pytest.mark.unit
+def test_waiting_request_does_not_repeat_a_failed_manual_download(github_docs):
+    def slow_failure(*_args, **_kw):
+        time.sleep(0.2)
+        raise OFFLINE
+
+    github_docs.get.side_effect = slow_failure
+    with ThreadPoolExecutor(2) as pool:
+        futures = [pool.submit(_search_nixarchy_docs, "mcp", 5) for _ in range(2)]
+        assert all("offline" in f.result(timeout=5) for f in futures)
+    assert github_docs.get.call_count == 1
 
 
 @pytest.mark.integration
 @pytest.mark.flaky(reruns=3)
 def test_nixarchy_docs_github_search_finds_ai_page(monkeypatch):
     monkeypatch.delenv("MCP_NIXARCHY_DOCS", raising=False)
-    nixarchy_docs_cache.pages = None
+    nixarchy_docs_cache.__init__()
     try:
         with patch("mcp_nixos.caches.os.path.isdir", return_value=False):
             result = _search_nixarchy_docs("mcp", 10)
@@ -251,8 +309,7 @@ def test_nixarchy_docs_github_search_finds_ai_page(monkeypatch):
             pytest.skip("GitHub API rate limit exceeded")
         assert "* ai —" in result
     finally:
-        nixarchy_docs_cache.pages = None
-        nixarchy_docs_cache.origin = ""
+        nixarchy_docs_cache.__init__()
 
 
 nix_fn = getattr(nix, "fn", nix)

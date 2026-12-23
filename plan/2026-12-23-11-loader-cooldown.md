@@ -272,6 +272,8 @@ None yet.
 
 - 1 red: `pytest --no-cov tests/test_html_sources.py tests/test_nixarchy.py -m "not integration"` → 5 failed, 58 passed (the five new cooldown tests)
 - 1: the same command → 63 passed
+- 2 red: `pytest --no-cov tests/test_nixarchy.py -m "not integration"` → 2 failed, 28 passed (the two manual cooldown tests)
+- 2: the same command → 30 passed
 
 ## Review triage
 

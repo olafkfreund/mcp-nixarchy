@@ -767,6 +767,8 @@ class NixarchyDocsCache:
         self.pages: dict[str, tuple[str, str]] | None = None  # id -> (title, markdown)
         self.origin = ""
         self._init_lock = threading.Lock()
+        self._failed_at: float | None = None
+        self._failure: APIError | None = None
 
     @staticmethod
     def _add(pages: dict[str, tuple[str, str]], page_id: str, text: str) -> None:
@@ -807,6 +809,17 @@ class NixarchyDocsCache:
             pass  # llms.txt is optional
         return pages
 
+    def _load(self) -> tuple[dict[str, tuple[str, str]], str]:
+        override = os.environ.get("MCP_NIXARCHY_DOCS")
+        try:
+            if override:
+                return self._load_dir(override), f"custom ({override})"
+            if os.path.isdir(NIXARCHY_DOCS_PATH):
+                return self._load_dir(NIXARCHY_DOCS_PATH), f"installed ({NIXARCHY_DOCS_PATH})"
+            return self._load_github(), f"GitHub {NIXARCHY_REPO} (may differ from your installed nixarchy)"
+        except Exception as exc:
+            raise APIError(f"nixarchy manual not available: {exc}") from exc
+
     def get_pages(self) -> dict[str, tuple[str, str]]:
         """Load and cache the manual pages; the origin says where they came from."""
         if self.pages is not None:
@@ -816,19 +829,17 @@ class NixarchyDocsCache:
             if self.pages is not None:
                 return self.pages
 
-            override = os.environ.get("MCP_NIXARCHY_DOCS")
+            if self._failed_at is not None and self._failure is not None:
+                if time.monotonic() - self._failed_at < _FAILURE_COOLDOWN:
+                    raise APIError(str(self._failure))
             try:
-                if override:
-                    pages, origin = self._load_dir(override), f"custom ({override})"
-                elif os.path.isdir(NIXARCHY_DOCS_PATH):
-                    pages, origin = self._load_dir(NIXARCHY_DOCS_PATH), f"installed ({NIXARCHY_DOCS_PATH})"
-                else:
-                    pages = self._load_github()
-                    origin = f"GitHub {NIXARCHY_REPO} (may differ from your installed nixarchy)"
-            except Exception as exc:
-                raise APIError(f"nixarchy manual not available: {exc}") from exc
-            if not pages:
-                raise APIError(f"nixarchy manual not available: no pages found in {origin}")
+                pages, origin = self._load()
+                if not pages:
+                    raise APIError(f"nixarchy manual not available: no pages found in {origin}")
+            except APIError as exc:
+                self._failed_at = time.monotonic()
+                self._failure = exc
+                raise
 
             self.pages = pages
             self.origin = origin
