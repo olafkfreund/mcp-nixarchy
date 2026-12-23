@@ -271,5 +271,6 @@ None yet.
 
 ## Review triage
 
-None yet. `codex (plan)` is recorded here after the draft review; `codex (diff)`
-gets one round per PR.
+- codex-plan r1: not obtained (quota_exhausted, agent-mcp run 9b92ec0e-131f-47f7-b9f9-4f2493a6936c)
+
+`codex (diff)` gets one round per PR.
