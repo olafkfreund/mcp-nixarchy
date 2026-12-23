@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 11
 spec: spec/2026-12-23-11-loader-cooldown.md
 tiers:
