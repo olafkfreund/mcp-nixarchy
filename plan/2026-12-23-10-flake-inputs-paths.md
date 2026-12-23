@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 10
 tiers:
   1: "standard - changes a published tool parameter and its handling, with regression tests"
