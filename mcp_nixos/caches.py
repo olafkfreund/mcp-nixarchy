@@ -328,6 +328,7 @@ channel_cache = ChannelCache()
 
 
 _FAILURE_COOLDOWN = 60.0
+_COMPLETE_AFTER = 600.0  # try to finish a partial nixarchy manual this long after the last attempt
 
 
 class NixvimCache:
@@ -764,7 +765,9 @@ class NixarchyDocsCache:
     """The nixarchy manual: markdown pages from a local directory, else from GitHub."""
 
     def __init__(self) -> None:
-        self.pages: dict[str, tuple[str, str]] | None = None  # id -> (title, markdown)
+        # (pages by id -> (title, markdown), warning or ""); one value, because readers take it without the lock
+        self.manual: tuple[dict[str, tuple[str, str]], str] | None = None
+        self._tried_at = 0.0
         self.origin = ""
         self._init_lock = threading.Lock()
         self._failed_at: float | None = None
@@ -788,8 +791,10 @@ class NixarchyDocsCache:
                 self._add(pages, "llms", f.read())
         return pages
 
-    def _load_github(self) -> dict[str, tuple[str, str]]:
+    def _load_github(self) -> tuple[dict[str, tuple[str, str]], dict[str, str]]:
+        """Return the pages, and the file names that failed to download by page id."""
         pages: dict[str, tuple[str, str]] = {}
+        missing: dict[str, str] = {}
         resp = HTTP.get(f"https://api.github.com/repos/{NIXARCHY_REPO}/contents/docs/manual", timeout=30)
         resp.raise_for_status()
         for entry in resp.json():
@@ -799,41 +804,55 @@ class NixarchyDocsCache:
                 page = HTTP.get(entry["download_url"], timeout=30)
                 page.raise_for_status()
             except requests.RequestException:
+                missing[entry["name"][:-3]] = entry["name"]
                 continue  # one broken page must not hide the rest of the manual
             self._add(pages, entry["name"][:-3], page.text)
         try:
             llms = HTTP.get(f"https://raw.githubusercontent.com/{NIXARCHY_REPO}/main/docs/llms.txt", timeout=30)
-            llms.raise_for_status()
-            self._add(pages, "llms", llms.text)
+            if llms.status_code != 404:  # llms.txt is optional
+                llms.raise_for_status()
+                self._add(pages, "llms", llms.text)
         except requests.RequestException:
-            pass  # llms.txt is optional
-        return pages
+            missing["llms"] = "llms.txt"
+        return pages, missing
 
-    def _load(self) -> tuple[dict[str, tuple[str, str]], str]:
+    @staticmethod
+    def _warning(missing: dict[str, str]) -> str:
+        if not missing:
+            return ""
+        return (
+            f"Warning: this nixarchy manual is incomplete (not downloaded: {', '.join(sorted(missing.values()))}). "
+            "A later request will try again after about 10 minutes."
+        )
+
+    def _load(self) -> tuple[dict[str, tuple[str, str]], dict[str, str], str]:
         override = os.environ.get("MCP_NIXARCHY_DOCS")
         try:
             if override:
-                return self._load_dir(override), f"custom ({override})"
+                return self._load_dir(override), {}, f"custom ({override})"
             if os.path.isdir(NIXARCHY_DOCS_PATH):
-                return self._load_dir(NIXARCHY_DOCS_PATH), f"installed ({NIXARCHY_DOCS_PATH})"
-            return self._load_github(), f"GitHub {NIXARCHY_REPO} (may differ from your installed nixarchy)"
+                return self._load_dir(NIXARCHY_DOCS_PATH), {}, f"installed ({NIXARCHY_DOCS_PATH})"
+            pages, missing = self._load_github()
+            return pages, missing, f"GitHub {NIXARCHY_REPO} (may differ from your installed nixarchy)"
         except Exception as exc:
             raise APIError(f"nixarchy manual not available: {exc}") from exc
 
-    def get_pages(self) -> dict[str, tuple[str, str]]:
-        """Load and cache the manual pages; the origin says where they came from."""
-        if self.pages is not None:
-            return self.pages
+    def get_pages(self) -> tuple[dict[str, tuple[str, str]], str]:
+        """Return the manual pages and a warning ("" when complete); the origin says where they came from."""
+        if self.manual is not None:
+            if self._completion_due(self.manual):
+                self._complete()
+            return self.manual
 
         with self._init_lock:
-            if self.pages is not None:
-                return self.pages
+            if self.manual is not None:
+                return self.manual
 
             if self._failed_at is not None and self._failure is not None:
                 if time.monotonic() - self._failed_at < _FAILURE_COOLDOWN:
                     raise APIError(str(self._failure))
             try:
-                pages, origin = self._load()
+                pages, missing, origin = self._load()
                 if not pages:
                     raise APIError(f"nixarchy manual not available: no pages found in {origin}")
             except APIError as exc:
@@ -841,9 +860,35 @@ class NixarchyDocsCache:
                 self._failure = exc
                 raise
 
-            self.pages = pages
             self.origin = origin
-            return self.pages
+            self._tried_at = time.monotonic()
+            self.manual = (pages, self._warning(missing))
+            return self.manual
+
+    def _completion_due(self, manual: tuple[dict[str, tuple[str, str]], str]) -> bool:
+        return bool(manual[1]) and time.monotonic() - self._tried_at >= _COMPLETE_AFTER
+
+    def _complete(self) -> None:
+        """Try to finish a partial manual; one caller downloads, the others do not wait."""
+        if not self._init_lock.acquire(blocking=False):
+            return
+        try:
+            old = self.manual
+            if old is None or not self._completion_due(old):
+                return
+            self._tried_at = time.monotonic()
+            try:
+                pages, missing = self._load_github()
+            except Exception:
+                return  # keep the partial copy and its warning
+            if not pages:
+                return
+            if missing:
+                pages = {**old[0], **pages}
+                missing = {k: v for k, v in missing.items() if k not in pages}
+            self.manual = (pages, self._warning(missing))
+        finally:
+            self._init_lock.release()
 
 
 nixarchy_docs_cache = NixarchyDocsCache()

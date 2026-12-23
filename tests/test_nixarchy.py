@@ -2,7 +2,8 @@
 
 import json
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from threading import Barrier, Event
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -234,7 +235,7 @@ def test_docs_github_fallback(monkeypatch):
             result = _search_nixarchy_docs("mcp", 5)
         assert "* ai — AI" in result
         assert "GitHub olafkfreund/nixarchy" in result
-        assert sorted(nixarchy_docs_cache.pages or {}) == ["ai", "gaming"]
+        assert sorted(nixarchy_docs_cache.get_pages()[0]) == ["ai", "gaming"]
     finally:
         nixarchy_docs_cache.__init__()
 
@@ -295,6 +296,126 @@ def test_waiting_request_does_not_repeat_a_failed_manual_download(github_docs):
         futures = [pool.submit(_search_nixarchy_docs, "mcp", 5) for _ in range(2)]
         assert all("offline" in f.result(timeout=5) for f in futures)
     assert github_docs.get.call_count == 1
+
+
+INCOMPLETE = "manual is incomplete (not downloaded: "
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "reply",
+    [
+        lambda: _search_nixarchy_docs("mcp", 5),
+        lambda: _search_nixarchy_docs("zzzzz", 5),
+        lambda: _info_nixarchy_docs("ai"),
+        lambda: _info_nixarchy_docs("gaming"),
+    ],
+    ids=["found", "no match", "page", "page not found"],
+)
+def test_incomplete_manual_is_said_in_every_reply(github_docs, reply):
+    github_docs.replies["/gaming.md"] = OFFLINE
+    assert INCOMPLETE + "gaming.md)" in reply()
+
+
+@pytest.mark.unit
+def test_failed_llms_txt_is_missing_but_a_404_is_not(github_docs):
+    assert INCOMPLETE not in _search_nixarchy_docs("mcp", 5)
+    nixarchy_docs_cache.__init__()
+    github_docs.replies["/llms.txt"] = OFFLINE
+    assert INCOMPLETE + "llms.txt)" in _search_nixarchy_docs("mcp", 5)
+    nixarchy_docs_cache.__init__()
+    github_docs.replies["/llms.txt"] = "# nixarchy"
+    assert INCOMPLETE not in _search_nixarchy_docs("mcp", 5)
+
+
+@pytest.fixture
+def partial_manual(github_docs):
+    """A manual loaded at t=1000 without gaming.md; the network works again afterwards."""
+    good = github_docs.replies["/gaming.md"]
+    with patch("mcp_nixos.caches.time.monotonic", return_value=1000.0) as clock:
+        github_docs.replies["/gaming.md"] = OFFLINE
+        assert INCOMPLETE + "gaming.md)" in _search_nixarchy_docs("mcp", 5)
+        github_docs.replies["/gaming.md"] = good
+        github_docs.get.reset_mock()
+        github_docs.clock = clock
+        yield github_docs
+
+
+def _attempts(docs):
+    return sum(call.args[0].endswith("/contents/docs/manual") for call in docs.get.call_args_list)
+
+
+@pytest.mark.unit
+def test_incomplete_manual_is_completed_after_ten_minutes(partial_manual):
+    partial_manual.clock.return_value = 1599.0
+    assert INCOMPLETE in _info_nixarchy_docs("ai")
+    assert _attempts(partial_manual) == 0
+    partial_manual.clock.return_value = 1600.0
+    result = _info_nixarchy_docs("gaming")
+    assert "steam" in result
+    assert INCOMPLETE not in result
+
+
+@pytest.mark.unit
+def test_two_partial_downloads_add_up(partial_manual):
+    partial_manual.replies["/ai.md"] = OFFLINE
+    partial_manual.clock.return_value = 1600.0
+    assert "steam" in _info_nixarchy_docs("gaming")
+    result = _info_nixarchy_docs("ai")
+    assert "mcp" in result
+    assert INCOMPLETE not in result
+
+
+@pytest.mark.unit
+def test_failed_completion_keeps_the_partial_manual(partial_manual):
+    partial_manual.replies["/contents/docs/manual"] = OFFLINE
+    partial_manual.clock.return_value = 1600.0
+    result = _info_nixarchy_docs("ai")
+    assert "mcp" in result
+    assert INCOMPLETE in result
+    assert "Error" not in result
+    assert _attempts(partial_manual) == 1
+    # A caller that saw the copy as due before that attempt must not download again.
+    partial_manual.clock.return_value = 1601.0
+    nixarchy_docs_cache._complete()
+    assert _attempts(partial_manual) == 1
+
+
+@pytest.mark.unit
+def test_empty_completion_keeps_the_partial_manual(partial_manual):
+    partial_manual.replies["/contents/docs/manual"].json.return_value = []
+    partial_manual.clock.return_value = 1600.0
+    result = _info_nixarchy_docs("ai")
+    assert "mcp" in result
+    assert INCOMPLETE in result
+    assert _attempts(partial_manual) == 1
+
+
+@pytest.mark.unit
+def test_one_request_completes_the_manual_and_the_others_do_not_wait(partial_manual):
+    together, release = Barrier(2), Event()
+    answer = partial_manual.get.side_effect
+
+    def held(url, **kw):
+        release.wait(5)
+        return answer(url, **kw)
+
+    def ask():
+        together.wait(5)
+        return _info_nixarchy_docs("ai")
+
+    partial_manual.get.side_effect = held
+    partial_manual.clock.return_value = 1600.0
+    with ThreadPoolExecutor(2) as pool:
+        futures = [pool.submit(ask) for _ in range(2)]
+        try:
+            done, waiting = wait(futures, timeout=3, return_when=FIRST_COMPLETED)
+            assert (len(done), len(waiting)) == (1, 1)
+            assert INCOMPLETE in done.pop().result()
+        finally:
+            release.set()
+        assert INCOMPLETE not in waiting.pop().result(timeout=5)
+    assert _attempts(partial_manual) == 1
 
 
 @pytest.mark.integration

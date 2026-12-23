@@ -24,7 +24,8 @@ def _stats_nixarchy_options() -> str:
 def _search_nixarchy_docs(query: str, limit: int) -> str:
     """Search the nixarchy manual; title hits weigh five times a body hit."""
     try:
-        pages = nixarchy_docs_cache.get_pages()
+        pages, warning = nixarchy_docs_cache.get_pages()
+        note = f"\n\n{warning}" if warning else ""
         terms = query.casefold().split()
         scored = []
         for page_id, (title, body) in pages.items():
@@ -34,7 +35,7 @@ def _search_nixarchy_docs(query: str, limit: int) -> str:
                 scored.append((score, page_id))
         scored.sort(key=lambda m: (-m[0], m[1]))
         if not scored:
-            return f"No nixarchy manual pages found matching '{query}'"
+            return f"No nixarchy manual pages found matching '{query}'{note}"
 
         results = [f"Found {min(len(scored), limit)} nixarchy manual pages matching '{query}':", ""]
         results.append(f"Source: {nixarchy_docs_cache.origin}\n")
@@ -46,7 +47,7 @@ def _search_nixarchy_docs(query: str, limit: int) -> str:
             results.append(f"* {page_id} — {title}")
             results.append(f"  ...{flat[start : start + 200]}...")
             results.append("")
-        return "\n".join(results).strip()
+        return "\n".join(results).strip() + note
     except Exception as e:
         return error(str(e))
 
@@ -54,20 +55,21 @@ def _search_nixarchy_docs(query: str, limit: int) -> str:
 def _info_nixarchy_docs(page: str) -> str:
     """Return one nixarchy manual page as markdown, truncated to DEFAULT_LINE_LIMIT lines."""
     try:
-        pages = nixarchy_docs_cache.get_pages()
+        pages, warning = nixarchy_docs_cache.get_pages()
+        note = f"\n\n{warning}" if warning else ""
         page_id = page.strip().removeprefix("docs/").removeprefix("manual/")
         for suffix in (".md", ".txt"):
             page_id = page_id.removesuffix(suffix)
         if page_id not in pages:
             similar = sorted(p for p in pages if page_id and (page_id in p or p in page_id))[:5]
             hint = f" Similar: {', '.join(similar)}" if similar else f" Available: {', '.join(sorted(pages)[:5])}"
-            return error(f"Page '{page}' not found.{hint}", "NOT_FOUND")
+            return error(f"Page '{page}' not found.{hint}{note}", "NOT_FOUND")
 
         title, body = pages[page_id]
         lines = body.splitlines()
         text = "\n".join(lines[:DEFAULT_LINE_LIMIT])
         if len(lines) > DEFAULT_LINE_LIMIT:
             text += f"\n\n... truncated ({len(lines) - DEFAULT_LINE_LIMIT} more lines)"
-        return f"{title} ({page_id}, source: {nixarchy_docs_cache.origin})\n\n{text}"
+        return f"{title} ({page_id}, source: {nixarchy_docs_cache.origin})\n\n{text}{note}"
     except Exception as e:
         return error(str(e))
