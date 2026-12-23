@@ -122,6 +122,13 @@ def _channel_revision(name: str, index: str, resolved: dict[str, str]) -> tuple[
     if embedded:
         return embedded.group(1), "indexed"
 
+    alias_targets = getattr(channel_cache, "alias_targets", None)
+    backing = alias_targets.get(index, "") if isinstance(alias_targets, dict) else ""
+    if isinstance(backing, str) and backing:
+        embedded = _COMMIT_IN_INDEX.search(backing)
+        if embedded:
+            return embedded.group(1), "indexed"
+
     branch = _channel_to_branch(name, index, resolved)
     if not branch:
         return "", ""
@@ -216,6 +223,14 @@ def _html_source_cache(source: str) -> HtmlOptionsCache:
     return caches.get(source, darwin_cache)
 
 
+def _compact_preview(text: str, limit: int = 200) -> str:
+    """Collapse whitespace and truncate a description with an ellipsis for list output."""
+    compact = " ".join(text.split())
+    if len(compact) > limit:
+        return compact[:limit] + "..."
+    return compact
+
+
 def _search_html_options(cache: HtmlOptionsCache, query: str, limit: int) -> str:
     """Search a cached HTML option catalogue, ranked by match quality."""
     try:
@@ -238,7 +253,7 @@ def _search_html_options(cache: HtmlOptionsCache, query: str, limit: int) -> str
             if opt["type"]:
                 results.append(f"  Type: {opt['type']}")
             if opt["description"]:
-                results.append(f"  {opt['description']}")
+                results.append(f"  {_compact_preview(opt['description'])}")
             results.append("")
         return "\n".join(results).strip()
     except Exception as e:
@@ -259,8 +274,11 @@ def _info_html_options(cache: HtmlOptionsCache, name: str) -> str:
                 if opt["description"]:
                     info.append(f"Description: {opt['description']}")
                 for label, key in (("Default", "default"), ("Example", "example"), ("Declared in", "declared_in")):
-                    if opt.get(key):
-                        info.append(f"{label}: {opt[key]}")
+                    value = opt.get(key, "")
+                    if key == "example" and len(value) > 500:
+                        value = value[:500] + "..."
+                    if value:
+                        info.append(f"{label}: {value}")
                 return "\n".join(info)
 
         name_cf = name.casefold()
@@ -339,7 +357,7 @@ def _browse_options(source: str, prefix: str) -> str:
             for opt in matches[:_BROWSE_DISPLAY_LIMIT]:
                 results.append(f"* {opt['name']}")
                 if opt["description"]:
-                    results.append(f"  {opt['description']}")
+                    results.append(f"  {_compact_preview(opt['description'])}")
                 results.append("")
             if len(matches) > _BROWSE_DISPLAY_LIMIT:
                 results.append(f"... and {len(matches) - _BROWSE_DISPLAY_LIMIT:,} more options")

@@ -28,6 +28,7 @@ mcp-nixarchy (a fork of utensils/mcp-nixos) is a Model Context Protocol (MCP) se
     - `nixhub.py` - NixHub API + binary cache status.
     - `flake_inputs.py` - Local flake inputs via nix store.
     - `nixarchy.py` - nixarchy options (`nixarchy`) and manual (`nixarchy-docs`).
+  - `mcp_nixos/skills/` - Agent Skills served over MCP (SEP-2640, FastMCP >= 4.2). The directory names stay as upstream has them.
 - `tests/` - Holds pytest unit and integration tests; markers live in `pytest.ini` and `tests/conftest.py`.
 - `.pi/` - Pi Coding Agent extension that wraps the MCP tools as native Pi tools (Pi does not speak MCP). `extensions/mcp-nixos.ts` spawns a Python subprocess that imports `mcp_nixos.server` and calls the tool functions directly — not part of the MCP server runtime, only relevant when running `pi` in this repo.
 - `flake.nix` - Defines the Nix dev shell, package, overlays, and checks.
