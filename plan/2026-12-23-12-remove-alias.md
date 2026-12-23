@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 12
 tiers:
   1: "standard — removes published names in two files; checked by nix eval and nix build"
