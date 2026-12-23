@@ -254,7 +254,7 @@ None yet.
 States: not started, ready for owner, opened (link), accepted, rejected
 (reason), skipped (reason).
 
-- PR 1: not started
+- PR 1: ready for owner (local commit 0729897, not pushed)
 - PR 2: not started
 - PR 3: not started
 - PR 4: not started
@@ -267,10 +267,13 @@ States: not started, ready for owner, opened (link), accepted, rejected
 
 One `- <n>:` line per step (command → result, with the branch commit), a
 `- <n> red:` line for steps 4 to 7, the owner's answer, and `- O<n>:` lines.
-None yet.
+
+- 1 red: `pytest tests/test_main.py -k elasticsearch` → 1 failed, 1 passed (the set address was ignored)
+- 1: `pytest tests/ -m "not integration"` on 0729897 → 465 passed; ruff check, ruff format and mypy → exit 0
 
 ## Review triage
 
 - codex-plan r1: not obtained (quota_exhausted, agent-mcp run 9b92ec0e-131f-47f7-b9f9-4f2493a6936c)
 
 `codex (diff)` gets one round per PR.
+- codex-diff r1: not obtained for PR 1 (quota_exhausted, agent-mcp run 5a9159d6-b5e0-4fa3-9919-8e1581979482)
