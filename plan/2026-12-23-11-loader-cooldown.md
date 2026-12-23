@@ -270,8 +270,6 @@ None yet.
 
 ## Evidence
 
-None yet.
-
 ## Review triage
 
-None yet.
+- codex-plan r1: not obtained (quota_exhausted, agent-mcp run bbbea677-b244-458e-addf-f06e16b11e0a)
