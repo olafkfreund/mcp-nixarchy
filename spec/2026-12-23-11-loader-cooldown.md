@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 11
 intent: intent/2026-12-23-11-loader-cooldown.md
 ---
