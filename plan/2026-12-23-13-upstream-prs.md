@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 13
 spec: spec/2026-12-23-13-upstream-prs.md
 tiers:
