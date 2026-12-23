@@ -15,13 +15,13 @@ from .config import DocumentParseError
 
 # Shared across to_thread workers: the connection pool is thread-safe and no API used sets cookies.
 # raise_on_status=False hands the last 5xx response back so callers' raise_for_status() still decides.
-# read=0: a slow response is not retried (that would triple timeouts and turn Timeout into ConnectionError).
+# read=False: a slow response is not retried and still raises Timeout (read=0 would raise ConnectionError).
 # respect_retry_after_header=False: an upstream Retry-After must not park a worker, possibly holding a cache lock.
 HTTP = requests.Session()
 _adapter = HTTPAdapter(
     max_retries=Retry(
         total=2,
-        read=0,
+        read=False,
         backoff_factor=0.3,
         status_forcelist=(502, 503, 504),
         allowed_methods=None,

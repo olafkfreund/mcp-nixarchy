@@ -181,8 +181,24 @@ def test_http_session_retries():
 
     retry = HTTP.get_adapter("https://x").max_retries
     assert retry.total == 2
-    assert retry.read == 0
+    assert retry.read is False  # 0 == False, but 0 turns a Timeout into a ConnectionError
     assert retry.respect_retry_after_header is False
+
+
+@pytest.mark.unit
+def test_http_session_slow_response_is_one_request_and_a_timeout():
+    import socket
+
+    import requests
+    from mcp_nixos.utils import HTTP
+
+    with socket.create_server(("127.0.0.1", 0)) as server:  # accepts connections, never answers
+        server.settimeout(0.3)
+        with pytest.raises(requests.Timeout):
+            HTTP.get(f"http://127.0.0.1:{server.getsockname()[1]}/", timeout=0.2)
+        server.accept()[0].close()
+        with pytest.raises(TimeoutError):  # no second connection
+            server.accept()
 
 
 def _concurrent_first_load(cache_get, payload_response):
