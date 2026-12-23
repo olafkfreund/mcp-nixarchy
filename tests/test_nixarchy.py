@@ -232,6 +232,8 @@ def test_nixarchy_docs_github_search_finds_ai_page(monkeypatch):
     try:
         with patch("mcp_nixos.caches.os.path.isdir", return_value=False):
             result = _search_nixarchy_docs("mcp", 10)
+        if "rate limit" in result:
+            pytest.skip("GitHub API rate limit exceeded")
         assert "* ai —" in result
     finally:
         nixarchy_docs_cache.pages = None

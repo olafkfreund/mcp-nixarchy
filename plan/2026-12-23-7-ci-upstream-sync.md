@@ -186,6 +186,9 @@ None yet.
 
 ## Evidence
 
+- 1: `pytest tests/test_nixarchy.py -k github --no-cov -rs` → 2 passed, 1 skipped (GitHub API rate limit exceeded, a real 403)
+- O1: `pytest tests/test_nixarchy.py -k github --no-cov -rs` → the live 403 gives a skip, exit 0
+
 ## Review triage
 
 - codex-plan r1: not obtained (quota_exhausted, agent-mcp run a84baebf-8f67-4b69-bd0e-8782ae61d936)
