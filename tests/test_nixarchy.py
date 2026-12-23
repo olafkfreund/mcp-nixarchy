@@ -418,6 +418,14 @@ def test_one_request_completes_the_manual_and_the_others_do_not_wait(partial_man
     assert _attempts(partial_manual) == 1
 
 
+@pytest.mark.unit
+def test_due_request_does_not_wait_for_the_lock(partial_manual):
+    partial_manual.clock.return_value = 1600.0
+    with ThreadPoolExecutor(1) as pool, nixarchy_docs_cache._init_lock:
+        assert INCOMPLETE in pool.submit(_info_nixarchy_docs, "ai").result(timeout=3)
+    assert _attempts(partial_manual) == 0
+
+
 @pytest.mark.integration
 @pytest.mark.flaky(reruns=3)
 def test_nixarchy_docs_github_search_finds_ai_page(monkeypatch):

@@ -266,7 +266,9 @@ Revert the pull request. The change keeps no data on disk.
 
 ## Deviations
 
-None yet.
+- 4: one extra test, `test_due_request_does_not_wait_for_the_lock`. The planned two-thread test still passed
+  when the lock was made blocking, because the second request usually arrives after the timer is reset.
+- 4: the check that a second caller does not download again is part of the failed-completion test.
 
 ## Evidence
 
@@ -278,7 +280,16 @@ None yet.
 - 3: the same command → 35 passed
 - 4 red: the same command, `pytest --no-cov tests/test_nixarchy.py -m "not integration"` → 5 failed, 35 passed (the five completion tests)
 - 4: the same command → 40 passed
+- 4 red: `pytest --no-cov tests/test_nixarchy.py -k does_not_wait_for_the_lock`, on a copy where the lock blocks → TimeoutError
+- 5: `grep -n "incomplete GitHub copy" README.md` → line 61
+- O1: `pytest --no-cov tests/test_html_sources.py tests/test_nixarchy.py -k "failed or waiting"` → passed; the waiting tests passed 12 times in a row
+- O2: the same command → passed (the clock moves 61 s)
+- O3: `pytest --no-cov tests/test_nixarchy.py -k "said_in_every_reply or llms_txt"` → passed
+- O4: `pytest --no-cov tests/test_nixarchy.py -k "completed_after or add_up"` → passed
+- O5: `pytest --no-cov tests/test_nixarchy.py -k "completion or do_not_wait or does_not_wait"` → passed
+- All: `pytest tests -m "not integration"` → 517 passed; `pytest tests -m integration` → 79 passed, 1 skipped; ruff, mypy and `nix build` → exit 0
 
 ## Review triage
 
 - codex-plan r1: not obtained (quota_exhausted, agent-mcp run bbbea677-b244-458e-addf-f06e16b11e0a)
+- codex-diff r1: not obtained (quota_exhausted, agent-mcp run e4bfcd0f-8a2a-4630-855e-917bc6afc658)
