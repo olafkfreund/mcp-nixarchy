@@ -10,7 +10,7 @@ description: >-
   lookups (use mcp-nixos).
 license: MIT
 metadata:
-  server: mcp-nixos
+  server: mcp-nixarchy
 ---
 
 # Verifying Nix Module Options Before Editing

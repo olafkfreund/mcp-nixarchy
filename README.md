@@ -47,6 +47,10 @@ nix(action="info", query="ai", source="nixarchy-docs")
 nix(action="flake-inputs", type="read", query="nixpkgs:flake.nix")
 ```
 
+### Agent Skills
+
+The server also ships three Agent Skills over MCP (`io.modelcontextprotocol/skills`, SEP-2640) for clients that support them: choosing the right source, checking module options before editing `.nix` files, and pinning package versions. They need FastMCP 4.2 or newer; the Nix package includes it.
+
 ### nixarchy sources
 
 Both say where their data came from. They look in this order:

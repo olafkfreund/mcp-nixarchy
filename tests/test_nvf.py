@@ -662,3 +662,14 @@ class TestNvfStats:
         assert "Categories: 4" in result
         assert "vim.languages: 3" in result
         assert result.index("vim.lsp: 1") < result.index("vim.notes: 1") < result.index("vim.theme: 1")
+
+
+@pytest.mark.integration
+@pytest.mark.flaky(reruns=3)
+def test_live_nvf_options_have_populated_fields():
+    """The live page once changed its markup and left every field but name and description empty."""
+    options = NvfCache().get_options()
+    assert len(options) > 1000
+    for field in ("type", "default", "declarations"):
+        filled = sum(bool(option[field]) for option in options)
+        assert filled > len(options) / 2, f"only {filled} of {len(options)} NVF options have a {field}"

@@ -9,7 +9,7 @@ description: >-
   for general Nix lookups, use mcp-nixos.
 license: MIT
 metadata:
-  server: mcp-nixos
+  server: mcp-nixarchy
 ---
 
 # Pinning Specific Package Versions with `mcp-nixos`
