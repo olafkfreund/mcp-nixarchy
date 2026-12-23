@@ -171,6 +171,14 @@ None yet.
 
 ## Evidence
 
+- 1: `nix eval` of packages, apps, lib and overlays.default → only `mcp-nixarchy`, `default` and `mkMcpNixarchy`
+- 1: `nix build`, `nix flake check`, `nixfmt --check flake.nix` → all exit 0
+- 1: `pytest tests/ -m "not integration"` → 499 passed
+- 2: `git grep -nE 'remove after v3\.2|is an alias for|stay as aliases'` outside plan, spec and intent → no matches
+- O1: `ls result/bin` → mcp-nixarchy
+- O2: `nix eval` of the four attribute sets → no old names
+- O3: `git grep` as in step 2 → no matches
+
 ## Review triage
 
 - codex-plan r1: not obtained (quota_exhausted, agent-mcp run bd926c30-c37c-4695-8ebe-26eb3c8204b9)

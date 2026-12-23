@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-mcp-nixarchy (a fork of utensils/mcp-nixos) is a Model Context Protocol (MCP) server that provides accurate, real-time information about NixOS packages, configuration options, Home Manager, nix-darwin, Nixvim, NVF, flakes, and the nixarchy distribution's options and manual. The Python module stays `mcp_nixos`, and the `mcp-nixos` command is an alias for `mcp-nixarchy`. It prevents AI assistants from hallucinating about NixOS package names and configurations by querying official APIs and documentation.
+mcp-nixarchy (a fork of utensils/mcp-nixos) is a Model Context Protocol (MCP) server that provides accurate, real-time information about NixOS packages, configuration options, Home Manager, nix-darwin, Nixvim, NVF, flakes, and the nixarchy distribution's options and manual. The Python module stays `mcp_nixos`. It prevents AI assistants from hallucinating about NixOS package names and configurations by querying official APIs and documentation.
 
 ## Project Structure & Module Organization
 

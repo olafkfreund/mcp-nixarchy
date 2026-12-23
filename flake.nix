@@ -118,13 +118,11 @@
         # Downstream consumers who apply `mcp-nixarchy.overlays.default` get
         # `pkgs.mcp-nixarchy`. It carries its own fastmcp 4 stack, so nothing
         # else in the consumer's Python package set is touched.
-        overlays.default = final: _: rec {
+        overlays.default = final: _: {
           mcp-nixarchy = mkMcpNixarchy { pkgs = final; };
-          mcp-nixos = mcp-nixarchy; # alias, remove after v3.2
         };
 
         lib.mkMcpNixarchy = mkMcpNixarchy;
-        lib.mkMcpNixos = mkMcpNixarchy; # alias, remove after v3.2
       };
 
       perSystem =
@@ -222,7 +220,6 @@
 
           packages = rec {
             mcp-nixarchy = mkMcpNixarchy { inherit pkgs; };
-            mcp-nixos = mcp-nixarchy; # alias, remove after v3.2
             default = mcp-nixarchy;
           };
 
@@ -232,7 +229,6 @@
               program = pkgs.lib.getExe self.packages.${system}.mcp-nixarchy;
               meta.description = "MCP server for NixOS, Home Manager, nix-darwin and nixarchy";
             };
-            mcp-nixos = mcp-nixarchy; # alias, remove after v3.2
             default = mcp-nixarchy;
           };
 
