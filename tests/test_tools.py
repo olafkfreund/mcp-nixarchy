@@ -126,6 +126,19 @@ class TestNixToolValidation:
         result = await nix_fn(action="search", query="", limit=100)
         assert "1-100" not in result  # Should not be a limit error
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("action", ["flake-inputs", "store"])
+    async def test_listing_limits(self, action):
+        for limit in (101, 2000):  # past the limit check, the empty query is refused instead
+            assert "Limit must be" not in await nix_fn(action=action, type="ls", query="", limit=limit)
+        for limit in (0, 2001):
+            result = await nix_fn(action=action, type="ls", query="", limit=limit)
+            assert f"Limit must be 1-2000 for {action} ls" in result
+
+    @pytest.mark.asyncio
+    async def test_flake_inputs_list_keeps_the_normal_limit(self):
+        assert "Limit must be 1-100" in await nix_fn(action="flake-inputs", type="list", limit=101)
+
 
 class TestNixToolSearch:
     """Test nix tool search action."""

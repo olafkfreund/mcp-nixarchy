@@ -422,3 +422,16 @@ class TestStorePlainText:
             result = await _store_read(tmpdir, 20)
             assert not result.strip().startswith("{")
             assert not result.strip().startswith("<")
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_long_store_listing_can_be_shown_in_full(tmp_path):
+    for i in range(600):
+        (tmp_path / f"f{i:03}").write_text("x")
+    with patch("mcp_nixos.sources.store._validate_store_path", return_value=True):
+        default = await nix_fn(action="store", type="ls", query=str(tmp_path))
+        full = await nix_fn(action="store", type="ls", query=str(tmp_path), limit=2000)
+    assert "showing 500 of 600" in default
+    assert "showing" not in full
+    assert len([ln for ln in full.splitlines() if ln.startswith("  f")]) == 600

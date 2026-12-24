@@ -168,7 +168,7 @@ def _get_noogle_source_position(doc: dict[str, Any]) -> tuple[str, int | None]:
 def _search_noogle(query: str, limit: int) -> str:
     """Search Noogle functions by name, path, or documentation content."""
     try:
-        data, _ = noogle_cache.get_data()
+        data = noogle_cache.get_data()
         query_lower = query.lower()
 
         matches = []
@@ -239,7 +239,7 @@ def _search_noogle(query: str, limit: int) -> str:
 def _info_noogle(name: str) -> str:
     """Get detailed info for a specific Noogle function."""
     try:
-        data, _ = noogle_cache.get_data()
+        data = noogle_cache.get_data()
         name_lower = name.lower()
 
         # Prefer the document whose canonical path is the queried name; fall
@@ -350,7 +350,7 @@ def _info_noogle(name: str) -> str:
 def _stats_noogle() -> str:
     """Get Noogle statistics."""
     try:
-        data, _ = noogle_cache.get_data()
+        data = noogle_cache.get_data()
 
         # Count functions by category
         categories: dict[str, int] = {}
@@ -395,7 +395,7 @@ def _stats_noogle() -> str:
 def _browse_noogle_options(prefix: str) -> str:
     """Browse Noogle functions by prefix, or list categories if no prefix."""
     try:
-        data, _ = noogle_cache.get_data()
+        data = noogle_cache.get_data()
 
         if not prefix:
             # List top-level categories with counts

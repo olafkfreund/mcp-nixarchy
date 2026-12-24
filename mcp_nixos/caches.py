@@ -434,6 +434,8 @@ class NvfCache:
     def __init__(self) -> None:
         self.options: list[NvfOption] | None = None
         self._init_lock = threading.Lock()
+        self._failed_at: float | None = None
+        self._failure: APIError | None = None
 
     @classmethod
     def _collect_text_parts(cls, node: Tag, parts: list[tuple[bool, str]]) -> None:
@@ -589,53 +591,62 @@ class NvfCache:
         return options
 
     def get_options(self) -> list[NvfOption]:
-        """Fetch, validate, and cache the latest published NVF options."""
+        """Fetch, validate, and cache the latest published NVF options, backing off for a minute after a failure."""
         if self.options is not None:
             return self.options
 
         with self._init_lock:
             if self.options is not None:
                 return self.options
-
+            if self._failed_at is not None and self._failure is not None:
+                if time.monotonic() - self._failed_at < _FAILURE_COOLDOWN:
+                    raise APIError(str(self._failure))
             try:
-                document = self._fetch_document(NVF_OPTIONS_URL)
-                soup = BeautifulSoup(document, "html.parser")
-                chunk_urls = self._chunk_urls(soup)
-                expected = self._option_index(soup)
-                if chunk_urls and not expected:
-                    raise APIError("Failed to parse NVF options: chunk index missing or empty")
-                with ThreadPoolExecutor(max_workers=self._CHUNK_WORKERS) as executor:
-                    chunks = list(executor.map(self._fetch_document, chunk_urls))
-
-                options: list[NvfOption] = []
-                seen: set[str] = set()
-                for body in [document, *chunks]:
-                    for option in self._parse_options(body):
-                        if option["name"] in seen:
-                            continue
-                        seen.add(option["name"])
-                        options.append(option)
-
-                if not options:
-                    raise APIError("Failed to parse NVF options: no canonical vim.* options found")
-
-                missing = (expected or set()) - seen
-                if missing:
-                    raise APIError(
-                        f"Failed to parse NVF options: {len(missing)} indexed options missing "
-                        f"(e.g. {sorted(missing)[0]})"
-                    )
-
-                self.options = options
-                return self.options
-            except requests.Timeout as exc:
-                raise APIError("Timeout fetching NVF options") from exc
-            except requests.RequestException as exc:
-                raise APIError(f"Failed to fetch NVF options: {exc}") from exc
-            except APIError:
+                self.options = self._fetch()
+            except APIError as exc:
+                self._failed_at = time.monotonic()
+                self._failure = exc
                 raise
-            except Exception as exc:
-                raise APIError(f"Failed to parse NVF options: {exc}") from exc
+            return self.options
+
+    def _fetch(self) -> list[NvfOption]:
+        try:
+            document = self._fetch_document(NVF_OPTIONS_URL)
+            soup = BeautifulSoup(document, "html.parser")
+            chunk_urls = self._chunk_urls(soup)
+            expected = self._option_index(soup)
+            if chunk_urls and not expected:
+                raise APIError("Failed to parse NVF options: chunk index missing or empty")
+            with ThreadPoolExecutor(max_workers=self._CHUNK_WORKERS) as executor:
+                chunks = list(executor.map(self._fetch_document, chunk_urls))
+
+            options: list[NvfOption] = []
+            seen: set[str] = set()
+            for body in [document, *chunks]:
+                for option in self._parse_options(body):
+                    if option["name"] in seen:
+                        continue
+                    seen.add(option["name"])
+                    options.append(option)
+
+            if not options:
+                raise APIError("Failed to parse NVF options: no canonical vim.* options found")
+
+            missing = (expected or set()) - seen
+            if missing:
+                raise APIError(
+                    f"Failed to parse NVF options: {len(missing)} indexed options missing (e.g. {sorted(missing)[0]})"
+                )
+
+            return options
+        except requests.Timeout as exc:
+            raise APIError("Timeout fetching NVF options") from exc
+        except requests.RequestException as exc:
+            raise APIError(f"Failed to fetch NVF options: {exc}") from exc
+        except APIError:
+            raise
+        except Exception as exc:
+            raise APIError(f"Failed to parse NVF options: {exc}") from exc
 
 
 nvf_cache = NvfCache()
@@ -900,41 +911,54 @@ class NixDevCache:
     def __init__(self) -> None:
         self.index: dict[str, Any] | None = None
         self._init_lock = threading.Lock()
+        self._failed_at: float | None = None
+        self._failure: APIError | None = None
 
     def get_index(self) -> dict[str, Any]:
-        """Fetch and cache nix.dev search index."""
+        """Fetch and cache nix.dev search index, backing off for a minute after a failure."""
         if self.index is not None:
             return self.index
 
         with self._init_lock:
             if self.index is not None:
                 return self.index
-
+            if self._failed_at is not None and self._failure is not None:
+                if time.monotonic() - self._failed_at < _FAILURE_COOLDOWN:
+                    raise APIError(str(self._failure))
             try:
-                resp = HTTP.get(NIXDEV_SEARCH_INDEX, timeout=30)
-                resp.raise_for_status()
+                self.index = self._fetch()
+            except APIError as exc:
+                self._failed_at = time.monotonic()
+                self._failure = exc
+                raise
+            return self.index
 
-                # Parse JavaScript: Search.setIndex({...})
-                content = resp.text.strip()
-                if content.startswith("Search.setIndex("):
-                    match = re.search(r"Search\.setIndex\((.*)\)\s*$", content, re.DOTALL)
-                    if match:
-                        json_str = match.group(1)
-                        self.index = json.loads(json_str)
-                    else:
-                        raise ValueError("Unexpected search index format")
+    def _fetch(self) -> dict[str, Any]:
+        try:
+            resp = HTTP.get(NIXDEV_SEARCH_INDEX, timeout=30)
+            resp.raise_for_status()
+
+            # Parse JavaScript: Search.setIndex({...})
+            content = resp.text.strip()
+            if content.startswith("Search.setIndex("):
+                match = re.search(r"Search\.setIndex\((.*)\)\s*$", content, re.DOTALL)
+                if match:
+                    json_str = match.group(1)
+                    index: dict[str, Any] | None = json.loads(json_str)
                 else:
                     raise ValueError("Unexpected search index format")
+            else:
+                raise ValueError("Unexpected search index format")
 
-                if self.index is None:
-                    raise APIError("Failed to parse nix.dev index: empty result")
-                return self.index
-            except requests.Timeout as exc:
-                raise APIError("Timeout fetching nix.dev search index") from exc
-            except requests.RequestException as exc:
-                raise APIError(f"Failed to fetch nix.dev index: {exc}") from exc
-            except Exception as exc:
-                raise APIError(f"Failed to parse nix.dev index: {exc}") from exc
+            if index is None:
+                raise APIError("Failed to parse nix.dev index: empty result")
+            return index
+        except requests.Timeout as exc:
+            raise APIError("Timeout fetching nix.dev search index") from exc
+        except requests.RequestException as exc:
+            raise APIError(f"Failed to fetch nix.dev index: {exc}") from exc
+        except Exception as exc:
+            raise APIError(f"Failed to parse nix.dev index: {exc}") from exc
 
 
 nixdev_cache = NixDevCache()
@@ -945,36 +969,41 @@ class NoogleCache:
 
     def __init__(self) -> None:
         self._data: list[dict[str, Any]] | None = None
-        self._builtin_types: dict[str, dict[str, str]] | None = None
         self._init_lock = threading.Lock()
+        self._failed_at: float | None = None
+        self._failure: APIError | None = None
 
-    def get_data(self) -> tuple[list[dict[str, Any]], dict[str, dict[str, str]]]:
-        """Fetch and cache all Noogle function data."""
+    def get_data(self) -> list[dict[str, Any]]:
+        """Fetch and cache all Noogle function data, backing off for a minute after a failure."""
         if self._data is not None:
-            return self._data, self._builtin_types or {}
+            return self._data
 
         with self._init_lock:
             if self._data is not None:
-                return self._data, self._builtin_types or {}
-
+                return self._data
+            if self._failed_at is not None and self._failure is not None:
+                if time.monotonic() - self._failed_at < _FAILURE_COOLDOWN:
+                    raise APIError(str(self._failure))
             try:
-                resp = HTTP.get(NOOGLE_API, timeout=60)
-                resp.raise_for_status()
-                payload = resp.json()
+                self._data = self._fetch()
+            except APIError as exc:
+                self._failed_at = time.monotonic()
+                self._failure = exc
+                raise
+            return self._data
 
-                data: list[dict[str, Any]] = payload.get("data", [])
-                builtin_types: dict[str, dict[str, str]] = payload.get("builtinTypes", {})
-
-                self._data = data
-                self._builtin_types = builtin_types
-
-                return data, builtin_types
-            except requests.Timeout as exc:
-                raise APIError("Timeout fetching Noogle data") from exc
-            except requests.RequestException as exc:
-                raise APIError(f"Failed to fetch Noogle data: {exc}") from exc
-            except Exception as exc:
-                raise APIError(f"Failed to parse Noogle data: {exc}") from exc
+    def _fetch(self) -> list[dict[str, Any]]:
+        try:
+            resp = HTTP.get(NOOGLE_API, timeout=60)
+            resp.raise_for_status()
+            data: list[dict[str, Any]] = resp.json().get("data", [])
+            return data
+        except requests.Timeout as exc:
+            raise APIError("Timeout fetching Noogle data") from exc
+        except requests.RequestException as exc:
+            raise APIError(f"Failed to fetch Noogle data: {exc}") from exc
+        except Exception as exc:
+            raise APIError(f"Failed to parse Noogle data: {exc}") from exc
 
 
 noogle_cache = NoogleCache()
