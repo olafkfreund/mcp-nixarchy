@@ -334,6 +334,22 @@ class TestFlakeInputsLs:
         assert "showing 5 of 30" in result
         assert len([ln for ln in result.splitlines() if ln.startswith("  f")]) == 5
 
+    @pytest.mark.asyncio
+    async def test_a_long_listing_can_be_shown_in_full(self, tmp_path):
+        for i in range(600):
+            (tmp_path / f"f{i:03}.nix").write_text("x")
+        mock_data = {"path": "/nix/store/xxx", "inputs": {"nixpkgs": {"path": str(tmp_path), "inputs": {}}}}
+        with (
+            patch("mcp_nixos.server._check_nix_available", return_value=True),
+            patch("mcp_nixos.server._get_flake_inputs", return_value=(True, mock_data, "")),
+            patch("mcp_nixos.sources.flake_inputs._validate_store_path", return_value=True),
+        ):
+            default = await nix_fn(action="flake-inputs", type="ls", query="nixpkgs")
+            full = await nix_fn(action="flake-inputs", type="ls", query="nixpkgs", limit=2000)
+        assert "showing 500 of 600" in default
+        assert "showing" not in full
+        assert len([ln for ln in full.splitlines() if ln.startswith("  f")]) == 600
+
 
 @pytest.mark.unit
 class TestFlakeInputsRead:

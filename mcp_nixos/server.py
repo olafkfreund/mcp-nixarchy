@@ -274,7 +274,7 @@ async def nix(
     ),
     limit: Annotated[
         int | None,
-        "Max results, 1-100. flake-inputs read and store read allow 1-2000 lines. "
+        "Max results, 1-100. flake-inputs and store ls/read allow 1-2000. "
         "Omit for the default: 500 for flake-inputs and store ls/read, 20 otherwise.",
     ] = None,
     version: Annotated[str, "Only used by action=cache. Package version (default: latest)."] = "latest",
@@ -338,13 +338,10 @@ async def nix(
         canonical attribute wins and the response flags the disambiguation explicitly.
       - Omit parameters you don't need; do not pass empty strings for optional args.
     """
-    # Limit validation: flake-inputs/store read allow up to 2000, others limited to 100
-    if action == "flake-inputs" and type == "read":
+    # Limit validation: flake-inputs/store ls and read allow up to 2000, others limited to 100
+    if action in ("flake-inputs", "store") and type in ("ls", "read"):
         if limit is not None and not 1 <= limit <= MAX_LINE_LIMIT:
-            return error(f"Limit must be 1-{MAX_LINE_LIMIT} for flake-inputs read")
-    elif action == "store" and type == "read":
-        if limit is not None and not 1 <= limit <= MAX_LINE_LIMIT:
-            return error(f"Limit must be 1-{MAX_LINE_LIMIT} for store read")
+            return error(f"Limit must be 1-{MAX_LINE_LIMIT} for {action} {type}")
     elif limit is not None and not 1 <= limit <= 100:
         return error("Limit must be 1-100")
     line_limit = limit or DEFAULT_LINE_LIMIT  # flake-inputs and store ls/read

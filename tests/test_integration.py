@@ -661,7 +661,6 @@ class TestNoogleIntegration:
         from mcp_nixos.server import noogle_cache
 
         noogle_cache._data = None  # Reset cache for fresh fetch
-        noogle_cache._builtin_types = None
 
         result = await nix_fn(action="search", query="mapAttrs", source="noogle", limit=5)
         assert isinstance(result, str)

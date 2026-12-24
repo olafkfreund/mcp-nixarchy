@@ -1,5 +1,16 @@
 """Minimal test configuration for refactored MCP-NixOS."""
 
+import pytest
+from mcp_nixos.caches import nixdev_cache, noogle_cache, nvf_cache
+
+
+@pytest.fixture(autouse=True)
+def _forget_failed_loads():
+    """A failed load in one test must not answer the next one from the shared caches."""
+    for cache in (nvf_cache, nixdev_cache, noogle_cache):
+        cache._failed_at = None
+        cache._failure = None
+
 
 def pytest_addoption(parser):
     """Add test filtering options."""

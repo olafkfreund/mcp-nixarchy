@@ -297,3 +297,79 @@ def test_stats_nixos_reports_failed_count_as_unavailable():
         result = _stats_nixos("unstable")
     assert "Packages: 1,234" in result
     assert "Options: unavailable" in result
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("cache_name", "getter"),
+    [("NvfCache", "get_options"), ("NixDevCache", "get_index"), ("NoogleCache", "get_data")],
+)
+class TestLoaderFailureCooldown:
+    """A failed load is answered from memory for a minute, then tried again (issue 15)."""
+
+    def test_waiting_and_later_requests_do_not_repeat_a_failed_load(self, cache_name, getter):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        import requests
+        from mcp_nixos import caches
+
+        load = getattr(getattr(caches, cache_name)(), getter)
+        together = Barrier(4)
+
+        def slow_failure(*_args, **_kwargs):
+            time.sleep(0.2)
+            raise requests.ConnectionError("offline")
+
+        def request():
+            together.wait(timeout=5)
+            with pytest.raises(caches.APIError, match="offline") as caught:
+                load()
+            return str(caught.value)
+
+        with patch("mcp_nixos.caches.HTTP.get", side_effect=slow_failure) as get:
+            with ThreadPoolExecutor(4) as pool:
+                errors = [future.result(timeout=10) for future in [pool.submit(request) for _ in range(4)]]
+            with pytest.raises(caches.APIError) as later:
+                load()
+        assert get.call_count == 1
+        assert {*errors, str(later.value)} == {errors[0]}
+
+    def test_cooldown_starts_when_the_load_ends_and_then_recovers(self, cache_name, getter):
+        from unittest.mock import MagicMock
+
+        import requests
+        from mcp_nixos import caches
+
+        from tests.test_nvf import NVF_OPTIONS_HTML
+
+        load = getattr(getattr(caches, cache_name)(), getter)
+        reply = MagicMock(content=NVF_OPTIONS_HTML.encode(), text='Search.setIndex({"docnames": []})')
+        reply.json.return_value = {"data": [{"meta": {}}], "builtinTypes": {}}
+
+        with (
+            patch("mcp_nixos.caches.time.monotonic", return_value=1000.0) as clock,
+            patch("mcp_nixos.caches.HTTP.get") as get,
+        ):
+
+            def fail_after_30_seconds(*_args, **_kwargs):
+                clock.return_value += 30
+                raise requests.Timeout
+
+            get.side_effect = fail_after_30_seconds
+            with pytest.raises(caches.APIError):
+                load()
+
+            get.side_effect = None
+            get.return_value = reply
+            clock.return_value = 1089.0  # 59 s after the load ended, 89 s after it began
+            with pytest.raises(caches.APIError, match="Timeout"):
+                load()
+            assert get.call_count == 1
+
+            clock.return_value = 1090.0
+            data = load()
+            assert data
+            assert load() is data
+            assert get.call_count == 2

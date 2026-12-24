@@ -509,6 +509,7 @@ class TestNvfCache:
         with patch("mcp_nixos.caches.HTTP.get", side_effect=[bad_response, good_response]) as get:
             with pytest.raises(APIError, match=r"no canonical vim\.\* options found"):
                 cache.get_options()
+            cache._failed_at -= 60  # the pause after a failure is over
             options = cache.get_options()
 
         assert len(options) == 2

@@ -1389,7 +1389,6 @@ class TestNoogleFunctions:
         mock_resp.raise_for_status = Mock()
         mock_get.return_value = mock_resp
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         assert _info_noogle("lib.trivial.id").startswith("Noogle Function: lib.trivial.id")
         # A name that exists only as an alias still resolves to the first group member.
@@ -1414,7 +1413,6 @@ class TestNoogleFunctions:
         mock_resp.raise_for_status = Mock()
         mock_get.return_value = mock_resp
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         lines = [line for line in _search_noogle("map", 10).splitlines() if line.startswith("* ")]
         assert lines == ["* builtins.map", "* lib.lists.map", "* builtins.concatMap"]
@@ -1449,7 +1447,6 @@ class TestNoogleFunctions:
 
         # Reset cache to trigger fetch
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         result = _search_noogle("mapAttrs", 10)
         assert "Found" in result
@@ -1473,7 +1470,6 @@ class TestNoogleFunctions:
         mock_get.return_value = mock_resp
 
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         result = _search_noogle("xyznonexistent", 10)
         assert "No Noogle functions found" in result
@@ -1485,7 +1481,6 @@ class TestNoogleFunctions:
 
         mock_get.side_effect = requests.Timeout()
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         result = _search_noogle("test", 10)
         assert "Error" in result
@@ -1518,7 +1513,6 @@ class TestNoogleFunctions:
         mock_get.return_value = mock_resp
 
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         result = _info_noogle("lib.attrsets.mapAttrs")
         assert "Noogle Function: lib.attrsets.mapAttrs" in result
@@ -1578,7 +1572,6 @@ class TestNoogleFunctions:
         mock_resp.raise_for_status = Mock()
         mock_get.return_value = mock_resp
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         res1 = _info_noogle("pkgs.writeShellApplication")
         assert "Definition:\n{ name, text, runtimeInputs ? [ ] }: writeTextFile { inherit name text; }" in res1
@@ -1614,7 +1607,6 @@ class TestNoogleFunctions:
         mock_resp.raise_for_status = Mock()
         mock_get.return_value = mock_resp
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         result = _info_noogle("lib.cmakeFeature")
         assert "<feature>" in result
@@ -1638,7 +1630,6 @@ class TestNoogleFunctions:
         mock_get.return_value = mock_resp
 
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         result = _info_noogle("nonexistent.function")
         assert "NOT_FOUND" in result
@@ -1667,7 +1658,6 @@ class TestNoogleFunctions:
         mock_get.return_value = mock_resp
 
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         result = _stats_noogle()
         assert "Noogle Statistics:" in result
@@ -1694,7 +1684,6 @@ class TestNoogleFunctions:
         mock_get.return_value = mock_resp
 
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         result = _browse_noogle_options("")
         assert "Noogle function categories" in result
@@ -1725,7 +1714,6 @@ class TestNoogleFunctions:
         mock_get.return_value = mock_resp
 
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         result = _browse_noogle_options("lib.strings")
         assert "lib.strings" in result
@@ -1747,7 +1735,6 @@ class TestNoogleFunctions:
         mock_get.return_value = mock_resp
 
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         _search_noogle("test", 10)
         _search_noogle("other", 10)
@@ -1778,7 +1765,6 @@ class TestNoogleFunctions:
         mock_get.return_value = mock_resp
 
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         result = _search_noogle("builtins.mapAttrs", 10)
         assert "lib.attrsets.mapAttrs" in result
@@ -1811,7 +1797,6 @@ class TestNoogleFunctions:
         mock_resp.raise_for_status = Mock()
         mock_get.return_value = mock_resp
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         stats = _stats_noogle()
         assert "* Categories: 2" in stats
@@ -1910,7 +1895,6 @@ class TestNooglePlainTextOutput:
         mock_get.return_value = mock_resp
 
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         result = _search_noogle("test", 10)
         assert "<error>" not in result
@@ -1936,7 +1920,6 @@ class TestNooglePlainTextOutput:
         mock_get.return_value = mock_resp
 
         noogle_cache._data = None
-        noogle_cache._builtin_types = None
 
         result = _info_noogle("lib.test")
         assert "<error>" not in result
