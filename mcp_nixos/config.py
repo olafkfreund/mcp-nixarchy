@@ -14,7 +14,7 @@ class DocumentParseError(Exception):
 
 
 # API Configuration
-NIXOS_API = os.environ.get("ELASTICSEARCH_URL", "https://search.nixos.org/backend").rstrip("/")
+NIXOS_API = os.environ.get("MCP_NIXOS_ELASTICSEARCH_URL", "https://search.nixos.org/backend").rstrip("/")
 NIXOS_AUTH = ("aWVSALXpZv", "X8gPHnzL52wFEekuxsfQ9cSh")
 
 # Fallback channels when API discovery fails (static mappings based on recent patterns)

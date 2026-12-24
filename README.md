@@ -116,7 +116,7 @@ opencode (`opencode.json`):
 | `MCP_NIXOS_TRANSPORT` | `stdio` (default) or `http` |
 | `MCP_NIXOS_HOST`, `MCP_NIXOS_PORT`, `MCP_NIXOS_PATH` | HTTP bind address (`127.0.0.1`), port (`8000`), endpoint (`/mcp`) |
 | `MCP_NIXOS_STATELESS_HTTP` | `1` disables per-client session state |
-| `ELASTICSEARCH_URL` | Replace the search.nixos.org backend (local testing) |
+| `MCP_NIXOS_ELASTICSEARCH_URL` | Replace the search.nixos.org backend (local testing) |
 | `MCP_NIXOS_ALLOW_FLAKE_INPUTS` | `1` allows `flake-inputs` over HTTP (it is refused there by default) |
 | `MCP_NIXARCHY_OPTIONS` | Path or URL of a nixarchy `options.json` |
 | `MCP_NIXARCHY_DOCS` | Directory holding the nixarchy docs (`manual/*.md`, `llms.txt`) |

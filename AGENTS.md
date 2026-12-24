@@ -179,7 +179,7 @@ pytest tests/ -k "nixos" -v
 4. **Async Everything**: Version 1.0.1 migrated to FastMCP (currently FastMCP 4.x on MCP SDK 2.x, which speaks protocol revision 2026-07-28; `fastmcp>=4.0.0` in `pyproject.toml`). All tools are async functions. All blocking HTTP calls and file I/O are wrapped in `asyncio.to_thread()` to prevent blocking the event loop.
 5. **Plain Text Output**: All responses are formatted as human-readable plain text. Never return raw JSON or XML to users.
 6. **Environment Variables**:
-   - `ELASTICSEARCH_URL` overrides the NixOS search backend for local testing.
+   - `MCP_NIXOS_ELASTICSEARCH_URL` overrides the NixOS search backend for local testing.
    - `MCP_NIXOS_ALLOW_FLAKE_INPUTS=1` allows the `flake-inputs` action over HTTP transport (refused by default).
    - `MCP_NIXARCHY_OPTIONS` points the `nixarchy` source at a local `options.json` (path or URL).
    - `MCP_NIXARCHY_DOCS` points the `nixarchy-docs` source at a local docs directory.
