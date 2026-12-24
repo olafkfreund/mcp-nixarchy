@@ -1,5 +1,22 @@
 # Changelog
 
+## [4.0.0](https://github.com/olafkfreund/mcp-nixarchy/compare/v3.3.1...v4.0.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* ELASTICSEARCH_URL is no longer read. Set MCP_NIXOS_ELASTICSEARCH_URL to use another NixOS search backend.
+* the mcp-nixos command, flake package, app, overlay attribute and lib.mkMcpNixos are gone. Use mcp-nixarchy and lib.mkMcpNixarchy. Note that pkgs.mcp-nixos now silently resolves to the nixpkgs (upstream) package.
+
+### Features
+
+* remove the mcp-nixos aliases ([#12](https://github.com/olafkfreund/mcp-nixarchy/issues/12)) ([b2595ac](https://github.com/olafkfreund/mcp-nixarchy/commit/b2595ac5ca099525cf18c66927cd5e72c49ce1c1))
+
+
+### Bug Fixes
+
+* rename ELASTICSEARCH_URL to MCP_NIXOS_ELASTICSEARCH_URL ([#21](https://github.com/olafkfreund/mcp-nixarchy/issues/21)) ([be66e3f](https://github.com/olafkfreund/mcp-nixarchy/commit/be66e3f10b0c82c2153b0f03e7899a9021123ef2))
+
 ## [3.3.1](https://github.com/olafkfreund/mcp-nixarchy/compare/v3.3.0...v3.3.1) (2026-12-24)
 
 
