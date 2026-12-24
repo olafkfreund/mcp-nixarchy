@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.0.1](https://github.com/olafkfreund/mcp-nixarchy/compare/v4.0.0...v4.0.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* pause after failed NVF, nix.dev and Noogle loads, and allow long listings ([#22](https://github.com/olafkfreund/mcp-nixarchy/issues/22)) ([fe88943](https://github.com/olafkfreund/mcp-nixarchy/commit/fe88943981e53d1f1280bfd1077c72af5f9c450b))
+
 ## [4.0.0](https://github.com/olafkfreund/mcp-nixarchy/compare/v3.3.1...v4.0.0) (2026-12-24)
 
 
