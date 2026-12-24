@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 15
 spec: spec/2026-12-24-15-loader-queue-and-limits.md
 tiers:
