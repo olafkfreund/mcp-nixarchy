@@ -254,7 +254,7 @@ None yet.
 States: not started, ready for owner, opened (link), accepted, rejected
 (reason), skipped (reason).
 
-- PR 1: opened (https://github.com/utensils/mcp-nixos/pull/234, commit 0729897)
+- PR 1: rejected (https://github.com/utensils/mcp-nixos/pull/234, closed 2026-12-24: the variable was removed on purpose in v1.0.0, its name can clash with other programs, and the search.nixos.org login would be sent to the custom address; a namespaced `MCP_NIXOS_*` option may be proposed in an issue)
 - PR 2: not started
 - PR 3: not started
 - PR 4: not started
