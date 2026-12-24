@@ -113,10 +113,25 @@ Revert the squash commit. Nothing is stored on disk.
 
 ## Deviations
 
-None yet.
+- Steps 1 to 3 are one commit: steps 1 and 2 change the same lines of
+  `NoogleCache`.
+- The skill text for `limit` now also names `store`, which it did not mention.
 
 ## Evidence
+
+- 1 red: `pytest tests/test_main.py -k Cooldown` → 6 failed (two tests for each of the three loaders)
+- 1: `pytest tests/test_main.py -k Cooldown` → 7 passed, five runs in a row
+- 1: `tests/test_nvf.py::test_failed_document_is_not_cached` expected an immediate retry → it now waits out the pause first
+- 2: `git grep -nE "builtin_types|builtinTypes" mcp_nixos` → no match
+- 3 red: `pytest tests/test_tools.py tests/test_store.py tests/test_flake_inputs.py` → 4 failed
+- 3: `pytest tests/ -n 8 -m "not integration" --no-cov` → 539 passed
+- O1: `test_waiting_and_later_requests_do_not_repeat_a_failed_load` → passed for all three loaders
+- O2: `test_cooldown_starts_when_the_load_ends_and_then_recovers` → passed for all three loaders
+- O3: `test_listing_limits`, `test_flake_inputs_list_keeps_the_normal_limit` and the two 600-entry tests → passed
+- O4: `pytest tests -k noogle` within the full run → passed, no types left
+- All: `pytest tests/ -m integration` → 79 passed, 1 skipped; ruff, format, mypy and `nix build` → exit 0
 
 ## Review triage
 
 - codex-plan r1: not obtained (quota_exhausted, agent-mcp run 564c0884-2093-48ed-8307-abb950b84257)
+- codex-diff r1: not obtained (quota_exhausted, agent-mcp run 868cd5d5-e3c5-427a-a58b-f8c39307dc22)
