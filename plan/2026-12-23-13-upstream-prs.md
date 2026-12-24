@@ -254,7 +254,7 @@ None yet.
 States: not started, ready for owner, opened (link), accepted, rejected
 (reason), skipped (reason).
 
-- PR 1: ready for owner (local commit 0729897, not pushed)
+- PR 1: opened (https://github.com/utensils/mcp-nixos/pull/234, commit 0729897)
 - PR 2: not started
 - PR 3: not started
 - PR 4: not started
@@ -270,6 +270,7 @@ One `- <n>:` line per step (command → result, with the branch commit), a
 
 - 1 red: `pytest tests/test_main.py -k elasticsearch` → 1 failed, 1 passed (the set address was ignored)
 - 1: `pytest tests/ -m "not integration"` on 0729897 → 465 passed; ruff check, ruff format and mypy → exit 0
+- 1 owner: "yes to all three" on the diff and PR text, 2026-12-24
 
 ## Review triage
 
