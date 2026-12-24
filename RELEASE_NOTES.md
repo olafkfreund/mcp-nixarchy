@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.3.1](https://github.com/olafkfreund/mcp-nixarchy/compare/v3.3.0...v3.3.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* honour an explicit limit=20, and say how to reach a flake outside $HOME ([#16](https://github.com/olafkfreund/mcp-nixarchy/issues/16)) ([62de029](https://github.com/olafkfreund/mcp-nixarchy/commit/62de029378a8f2aabf85daaf176092bd48c80121))
+* pause after a failed download, and finish an incomplete nixarchy manual ([#18](https://github.com/olafkfreund/mcp-nixarchy/issues/18)) ([a673b26](https://github.com/olafkfreund/mcp-nixarchy/commit/a673b267c30eca144a4ea107e0c11e288a892a95))
+* report a slow server as a timeout, not a connection error ([#17](https://github.com/olafkfreund/mcp-nixarchy/issues/17)) ([fab05fe](https://github.com/olafkfreund/mcp-nixarchy/commit/fab05febb84600918dc7f1720c67e3a1c1f98e0d))
+
 ## [3.3.0](https://github.com/olafkfreund/mcp-nixarchy/compare/v3.2.1...v3.3.0) (2026-12-23)
 
 
