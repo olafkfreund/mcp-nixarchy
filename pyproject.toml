@@ -56,7 +56,6 @@ core-metadata-version = "2.4"
 
 [project.scripts]
 mcp-nixarchy = "mcp_nixos.server:main"
-mcp-nixos = "mcp_nixos.server:main"  # alias, remove after v3.2
 
 # Pin Core Metadata 2.4 for both sdist and wheel: hatchling >= 1.32 defaults to
 # 2.5, which twine < 7 (and older pkginfo/PyPI tooling) still rejects.

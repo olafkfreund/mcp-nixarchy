@@ -8,7 +8,7 @@ inventing package names.
 This is a fork of [utensils/mcp-nixos](https://github.com/utensils/mcp-nixos) by James Brink
 (Utensils Union), which does the heavy lifting. Generic fixes are kept as separate commits so they
 can go back upstream. The Python module (`mcp_nixos`), the `MCP_NIXOS_*` variables and the MCP client
-key `nixos` are unchanged. The `mcp-nixos` command, package and flake app stay as aliases for one release.
+key `nixos` are unchanged. The old `mcp-nixos` command, package and flake app were removed; use `mcp-nixarchy`.
 
 ## Tools
 
