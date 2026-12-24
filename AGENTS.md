@@ -188,7 +188,7 @@ pytest tests/ -k "nixos" -v
    - `MCP_NIXOS_PORT` configures the HTTP bind port (default: `8000`).
    - `MCP_NIXOS_PATH` configures the HTTP MCP endpoint path (default: `/mcp`); must be an absolute non-empty path.
    - `MCP_NIXOS_STATELESS_HTTP=1` disables per-client session state for HTTP.
-7. **Flake Inputs**: The `flake-inputs` action requires nix to be installed locally. It uses `nix flake archive --json` to discover inputs and their store paths, with security validation to ensure paths stay within `/nix/store/`. A `source` that is a flake directory must be under the current directory or `$HOME`.
+7. **Flake Inputs**: The `flake-inputs` action requires nix to be installed locally. It uses `nix flake archive --json` to discover inputs and their store paths, with security validation to ensure paths stay within `/nix/store/`. A `source` that is a flake directory must be under the current directory or `$HOME`. For a flake elsewhere, start the server in that flake's directory and omit `source`.
 8. **Binary Cache Status**: The `cache` action queries cache.nixos.org to check if packages have pre-built binaries. It uses NixHub to resolve package versions to store paths, then checks narinfo availability.
 9. **NixHub Source**: The `nixhub` source provides rich package metadata including license, homepage, programs, and store paths via the search.devbox.sh API.
 10. **NVF Source**: The `nvf` source tracks NVF's latest published unstable options. Its canonical names are `vim.*`; callers may also use `programs.nvf.vim.*` or `programs.nvf.settings.vim.*`, which normalize to the canonical path before search, info, or browse operations.

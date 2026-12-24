@@ -424,6 +424,28 @@ class TestNixToolFlakeInputsRouting:
         get.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_refusal_says_how_to_reach_a_flake_elsewhere(self, tmp_path, monkeypatch):
+        cwd = tmp_path / "cwd"
+        cwd.mkdir()
+        monkeypatch.chdir(cwd)
+        monkeypatch.setattr(os.path, "expanduser", lambda p: str(cwd))
+        result = await nix_fn(action="flake-inputs", source=str(tmp_path), type="list")
+        assert "start the server in that flake's directory" in result
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("kind", ["ls", "read"])
+    @pytest.mark.parametrize(("args", "expected"), [({}, 500), ({"limit": 20}, 20)])
+    async def test_explicit_limit_20_is_kept(self, tmp_path, monkeypatch, kind, args, expected):
+        monkeypatch.chdir(tmp_path)
+        with patch(f"mcp_nixos.server._flake_inputs_{kind}", return_value="ok") as call:
+            await nix_fn(action="flake-inputs", type=kind, query="nixpkgs:flake.nix", **args)
+        assert call.call_args[0][2] == expected
+
+    @pytest.mark.asyncio
+    async def test_limit_zero_is_an_error(self):
+        assert "Limit must be 1-2000" in await nix_fn(action="flake-inputs", type="read", query="a:b", limit=0)
+
+    @pytest.mark.asyncio
     async def test_unknown_source_typo(self):
         result = await nix_fn(action="flake-inputs", source="nixpkgs-typo", type="list")
         assert "Unknown source" in result
@@ -516,16 +538,13 @@ class TestBugFixes:
                 with patch("mcp_nixos.server._get_flake_inputs", return_value=(True, mock_data, "")):
                     with patch("mcp_nixos.server._flake_inputs_read") as mock_read:
                         mock_read.return_value = "file contents"
-                        # Call with default limit (20 is the MCP default)
                         await nix_fn(
                             action="flake-inputs",
                             type="read",
                             query="test-input:test.txt",
                             source=tmpdir,
-                            limit=20,  # This is the MCP default
                         )
                         # Verify _flake_inputs_read was called with 500 (DEFAULT_LINE_LIMIT)
-                        # not 20 (the MCP parameter default)
                         mock_read.assert_called_once()
                         call_args = mock_read.call_args
                         # The third argument is the limit

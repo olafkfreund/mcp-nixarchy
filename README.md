@@ -121,7 +121,16 @@ opencode (`opencode.json`):
 | `MCP_NIXARCHY_DOCS` | Directory holding the nixarchy docs (`manual/*.md`, `llms.txt`) |
 
 **flake-inputs path rule:** `source` may name a flake directory only under the current working
-directory or `$HOME`. Anything else returns `SECURITY_ERROR`, and unknown names return "Unknown source".
+directory of the server or `$HOME`. Anything else returns `SECURITY_ERROR`, and unknown names return
+"Unknown source". For a system flake elsewhere, such as a real `/etc/nixos`, start the server in that
+directory and leave `source` out:
+
+```json
+{"command": "sh", "args": ["-c", "cd /etc/nixos && exec nix run github:olafkfreund/mcp-nixarchy"]}
+```
+
+With the package installed, `exec mcp-nixarchy` works too, and some clients have a `cwd` setting that does
+the same. If you cannot write to the directory, its `flake.lock` must be up to date.
 
 ## Development
 
