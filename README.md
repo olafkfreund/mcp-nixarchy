@@ -58,7 +58,8 @@ Both say where their data came from. They look in this order:
 - `nixarchy` options: `$MCP_NIXARCHY_OPTIONS`, then `/etc/nixarchy/options.json`, then the GitHub release asset.
 - `nixarchy-docs`: `$MCP_NIXARCHY_DOCS`, then `/etc/nixarchy/docs`, then the GitHub repository.
 
-The GitHub fallback may differ from the nixarchy you have installed.
+The GitHub fallback may differ from the nixarchy you have installed. An incomplete GitHub copy of the manual
+carries a warning and is downloaded again later.
 
 ## Install
 

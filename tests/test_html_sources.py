@@ -6,15 +6,14 @@ from threading import Barrier
 from unittest.mock import patch
 
 import pytest
-from mcp_nixos.caches import HtmlOptionsCache, darwin_cache, home_manager_cache
-from mcp_nixos.config import APIError
+from mcp_nixos.caches import APIError, HtmlOptionsCache, darwin_cache, home_manager_cache
 from mcp_nixos.sources.base import (
     _browse_options,
     _info_html_options,
     _search_html_options,
     _stats_html_options,
 )
-from mcp_nixos.utils import score_option_match
+from mcp_nixos.utils import DocumentParseError, score_option_match
 
 # The GH #190 scenario: alphabetically-earlier substring matches used to crowd
 # out the programs.git.* namespace for the query "git".
@@ -117,9 +116,46 @@ class TestHtmlOptionsCache:
     def test_failed_load_can_be_retried(self):
         cache = HtmlOptionsCache("https://example.invalid/options.html", "Home Manager")
         with patch("mcp_nixos.caches.parse_html_options", side_effect=[APIError("offline"), list(GIT_OPTIONS)]):
-            with pytest.raises(APIError, match="offline"):
+            with patch("mcp_nixos.caches.time.monotonic", return_value=1000.0):
+                with pytest.raises(APIError, match="offline"):
+                    cache.get_options()
+            with patch("mcp_nixos.caches.time.monotonic", return_value=1061.0):
+                assert cache.get_options() == GIT_OPTIONS
+
+    @pytest.mark.parametrize(
+        ("first_load", "error_type"),
+        [([APIError("offline")], APIError), ([DocumentParseError("bad page")], DocumentParseError), ([[]], APIError)],
+    )
+    def test_failed_load_is_repeated_without_downloading(self, first_load, error_type):
+        cache = HtmlOptionsCache("https://example.invalid/options.html", "Home Manager")
+        with (
+            patch("mcp_nixos.caches.parse_html_options", side_effect=[*first_load, list(GIT_OPTIONS)]) as parse,
+            patch("mcp_nixos.caches.time.monotonic", return_value=1000.0) as clock,
+        ):
+            with pytest.raises(error_type) as first:
                 cache.get_options()
+            clock.return_value = 1059.0
+            with pytest.raises(error_type) as second:
+                cache.get_options()
+            assert str(second.value) == str(first.value)
+            assert parse.call_count == 1
+            clock.return_value = 1061.0
             assert cache.get_options() == GIT_OPTIONS
+
+    def test_waiting_request_does_not_repeat_a_failed_load(self):
+        cache = HtmlOptionsCache("https://example.invalid/options.html", "Home Manager")
+
+        def slow_failure(*_args, **_kwargs):
+            time.sleep(0.2)
+            raise APIError("offline")
+
+        with patch("mcp_nixos.caches.parse_html_options", side_effect=slow_failure) as parse:
+            with ThreadPoolExecutor(2) as pool:
+                futures = [pool.submit(cache.get_options) for _ in range(2)]
+                for future in futures:
+                    with pytest.raises(APIError, match="offline"):
+                        future.result(timeout=5)
+        assert parse.call_count == 1
 
     def test_module_singletons_exist(self):
         assert home_manager_cache.display_name == "Home Manager"
