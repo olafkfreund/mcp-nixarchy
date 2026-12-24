@@ -170,7 +170,11 @@ def test_elasticsearch_url_env_override():
     import sys
 
     code = "from mcp_nixos.config import NIXOS_API; print(NIXOS_API)"
-    env = {**os.environ, "ELASTICSEARCH_URL": "http://localhost:9200/"}
+    env = {
+        **os.environ,
+        "MCP_NIXOS_ELASTICSEARCH_URL": "http://localhost:9200/",
+        "ELASTICSEARCH_URL": "http://other-program:9200",  # another program's setting must not be used
+    }
     out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "http://localhost:9200"
 
