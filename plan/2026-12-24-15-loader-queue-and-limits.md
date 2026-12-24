@@ -118,3 +118,5 @@ None yet.
 ## Evidence
 
 ## Review triage
+
+- codex-plan r1: not obtained (quota_exhausted, agent-mcp run 564c0884-2093-48ed-8307-abb950b84257)
