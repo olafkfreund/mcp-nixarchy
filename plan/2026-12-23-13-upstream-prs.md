@@ -245,7 +245,11 @@ can only be undone by a new upstream PR, which also needs a yes.
 
 ## Deviations
 
-None yet.
+- PR 6 is prepared before PRs 3 to 5. On 2026-12-24 the owner approved "the next
+  upstream PR (shared connection with retries)" by name. PRs 3 to 5 touch some
+  of the same lines and will be cut after PR 6 is settled.
+- PR 6 has one test more than planned: when every attempt fails, callers still
+  get the last response.
 
 ## Evidence
 
@@ -259,7 +263,7 @@ States: not started, ready for owner, opened (link), accepted, rejected
 - PR 3: not started
 - PR 4: not started
 - PR 5: not started
-- PR 6: not started
+- PR 6: ready for owner (local commit 3ed4148 on be787c9, not pushed)
 - PR 7: not started
 - PR 8: not started
 
@@ -271,6 +275,10 @@ One `- <n>:` line per step (command → result, with the branch commit), a
 - 1 red: `pytest tests/test_main.py -k elasticsearch` → 1 failed, 1 passed (the set address was ignored)
 - 1: `pytest tests/ -m "not integration"` on 0729897 → 465 passed; ruff check, ruff format and mypy → exit 0
 - 1 owner: "yes to all three" on the diff and PR text, 2026-12-24
+- 6 red: `pytest tests/test_main.py -k http_session` with a plain session → 3 failed, 1 passed
+- 6: `pytest tests/ -m "not integration"` on 3ed4148 → 468 passed, also with no network (`unshare -rn`)
+- 6: `pytest tests/ -m integration` → 78 passed; ruff check, ruff format and mypy → exit 0
+- 6: `git grep -nE 'requests\.(get|post|head)\b' -- mcp_nixos tests` → no match
 
 ## Review triage
 
@@ -278,3 +286,4 @@ One `- <n>:` line per step (command → result, with the branch commit), a
 
 `codex (diff)` gets one round per PR.
 - codex-diff r1: not obtained for PR 1 (quota_exhausted, agent-mcp run 5a9159d6-b5e0-4fa3-9919-8e1581979482)
+- codex-diff r2: not obtained for PR 6 (quota_exhausted, agent-mcp run dee51ea9-34a3-457a-90f6-40940e98f47a)
