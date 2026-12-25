@@ -112,7 +112,12 @@ class TestMainTransport:
         mock_mcp.run.return_value = None
         main()
         mock_mcp.run.assert_called_once_with(
-            transport="http", host="127.0.0.1", port=8000, path="/mcp", stateless_http=False
+            transport="http",
+            host="127.0.0.1",
+            port=8000,
+            path="/mcp",
+            stateless_http=False,
+            host_origin_protection=True,
         )
 
     @patch("mcp_nixos.server.mcp")
@@ -130,7 +135,12 @@ class TestMainTransport:
         mock_mcp.run.return_value = None
         main()
         mock_mcp.run.assert_called_once_with(
-            transport="http", host="0.0.0.0", port=9090, path="/api/mcp", stateless_http=False
+            transport="http",
+            host="0.0.0.0",
+            port=9090,
+            path="/api/mcp",
+            stateless_http=False,
+            host_origin_protection=True,
         )
 
     @patch("mcp_nixos.server.mcp")
@@ -142,7 +152,7 @@ class TestMainTransport:
         mock_mcp.run.return_value = None
         main()
         mock_mcp.run.assert_called_once_with(
-            transport="http", host="127.0.0.1", port=8000, path="/mcp", stateless_http=True
+            transport="http", host="127.0.0.1", port=8000, path="/mcp", stateless_http=True, host_origin_protection=True
         )
 
     @patch.dict(os.environ, {"MCP_NIXOS_TRANSPORT": "grpc"})

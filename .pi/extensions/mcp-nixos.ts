@@ -10,8 +10,10 @@ const projectRoot = resolve(extensionDir, "../..");
 
 const PYTHON_SCRIPT = String.raw`
 import asyncio
+import contextlib
 import json
 import os
+import signal
 import sys
 
 from mcp_nixos.server import nix, nix_versions
@@ -24,6 +26,10 @@ def _callable(tool):
 
 
 async def main() -> None:
+    # Pi cancels with SIGTERM: cancel the call, so that it can stop the nix it started.
+    with contextlib.suppress(NotImplementedError):
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
+
     tool = os.environ["PI_NIXOS_TOOL"]
     args = json.loads(os.environ["PI_NIXOS_ARGS"])
 
@@ -149,6 +155,7 @@ const nixToolParams = Type.Object({
 			"One of: search, info, stats, browse, channels, flake-inputs, cache, store. " +
 			"search = keyword lookup; info = details for a specific name; " +
 			"browse = walk an option hierarchy by prefix (home-manager/darwin/nixvim/nvf/noogle/nixarchy only); " +
+			"flake-inputs = inputs in a project's flake.lock, downloaded when missing; " +
 			"store = read files or list directories at an explicit /nix/store/ path.",
 	}),
 	query: Type.Optional(

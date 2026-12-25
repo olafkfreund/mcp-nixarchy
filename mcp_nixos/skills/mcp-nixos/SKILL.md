@@ -45,9 +45,10 @@ Prefer `nix` and `nix_versions` over local Nix evaluation or web scraping:
    - `flakehub` `info` requires `"org/project"` format (e.g., `"oxalica/rust-overlay"`).
    - `wiki` `info` returns the section-0 intro summary; `nix-dev` `info` returns full page markdown.
 7. **Local inspection (`flake-inputs` & `store`):**
-   - `flake-inputs` is refused over the HTTP transport unless the server sets `MCP_NIXOS_ALLOW_FLAKE_INPUTS=1`, and only accepts a flake directory under the server's working directory or `$HOME`. For a flake elsewhere, start the server in that flake's directory and omit `source`.
-   - `flake-inputs` requires the `nix` CLI and a `flake.nix`; transitive inputs use dot-flattened names (`flake-parts.nixpkgs-lib:flake.nix`), and `type="ls"` and `type="read"` allow `limit` up to `2000` (default `500`), also for `store`.
-   - `store` needs a local `/nix/store` (no `nix` CLI), requires an explicit `/nix/store/<entry>` path (not `/nix/store` itself), refuses binaries, and caps files at 1 MB.
+   - Over the HTTP transport `flake-inputs` needs `MCP_NIXOS_ALLOW_FLAKE_INPUTS=1` on the server, and `store` needs `MCP_NIXOS_ALLOW_STORE=1`.
+   - `flake-inputs` only accepts a flake directory under the server's working directory or `$HOME`. For a flake elsewhere, start the server in that flake's directory and omit `source`.
+   - `flake-inputs` requires the `nix` CLI, a `flake.nix` and a `flake.lock` (run `nix flake lock` when it is missing). It downloads locked inputs that are not in the store yet, refuses projects with local `path:` or `file:` inputs, and only lists inputs with git submodules or LFS. Transitive inputs use dot-flattened names (`flake-parts.nixpkgs-lib:flake.nix`), and `type="ls"` and `type="read"` allow `limit` up to `2000` (default `500`), also for `store`.
+   - `store` needs a local `/nix/store` (no `nix` CLI), requires an explicit `/nix/store/<entry>` path (not `/nix/store` itself), refuses binaries, and caps files at 1 MB and one answer at 256 KB. Links are shown as `name -> target`.
 8. **nixarchy sources:** `nixarchy` holds the distribution's module options (`search`, `info`, `browse`, `stats`); `nixarchy-docs` holds its manual (`search`, then `info` with a page name such as `ai`). Results say whether they came from the installed copy or GitHub, which may differ from the installed version.
 
 For copy-pasteable multi-step examples across all sources, read `references/recipes.md`.

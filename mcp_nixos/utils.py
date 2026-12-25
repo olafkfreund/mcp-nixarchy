@@ -480,37 +480,14 @@ def _parse_narinfo(text: str) -> NarInfo:
 # =============================================================================
 
 
-def _validate_store_path(path: str) -> bool:
-    """Validate that a path is within /nix/store/ and doesn't escape."""
+# Nix's base-32 alphabet has no e, o, t or u.
+_STORE_OBJECT_RE = re.compile(r"/nix/store/[0-9a-df-np-sv-z]{32}-[0-9A-Za-z+\-._?=]+(/.*)?", re.DOTALL)
+
+
+def _resolve_store_path(path: str) -> str | None:
+    """Resolve a path once; return it only if it ends up inside a store object."""
     try:
-        # Resolve the path to handle symlinks and relative components
-        real_path = os.path.realpath(path)
-        # Must be under /nix/store/
-        return real_path.startswith("/nix/store/")
+        resolved = os.path.realpath(path)
     except (OSError, ValueError):
-        return False
-
-
-def _is_binary_file(file_path: str, sample_size: int = 8192) -> bool:
-    """Check if a file appears to be binary by looking for null bytes."""
-    try:
-        with open(file_path, "rb") as f:
-            chunk = f.read(sample_size)
-            return b"\x00" in chunk
-    except OSError:
-        return True  # Assume binary if we can't read it
-
-
-def _read_file_with_limit(file_path: str, limit: int) -> tuple[list[str], int]:
-    """Read a file with line limit (runs in thread pool).
-
-    Returns (lines, total_lines) tuple.
-    """
-    with open(file_path, encoding="utf-8", errors="replace") as f:
-        lines = []
-        total_lines = 0
-        for i, line in enumerate(f):
-            total_lines += 1
-            if i < limit:
-                lines.append(line.rstrip("\n\r"))
-    return lines, total_lines
+        return None
+    return resolved if _STORE_OBJECT_RE.fullmatch(resolved) else None

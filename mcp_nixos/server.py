@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_http_request
 from mcp.types import ToolAnnotations
 
 from . import __version__
@@ -83,10 +84,8 @@ from .sources import (
     _flake_inputs_list,
     _flake_inputs_ls,
     _flake_inputs_read,
-    _flatten_inputs,
     _format_nixvim_option,
     _format_nvf_option,
-    _get_flake_inputs,
     _get_noogle_aliases,
     _get_noogle_description,
     _get_noogle_function_path,
@@ -146,10 +145,8 @@ from .utils import (
     NarInfo,
     _format_release,
     _format_size,
-    _is_binary_file,
     _parse_narinfo,
-    _read_file_with_limit,
-    _validate_store_path,
+    _resolve_store_path,
     _version_key,
     error,
     parse_html_options,
@@ -235,6 +232,15 @@ def env_bool(name: str, default: bool = False) -> bool:
     raise ValueError(f"{name} must be a boolean (true/false/1/0/yes/no), got {raw!r}")
 
 
+def _over_http() -> bool:
+    """Tell whether the current call arrived in an HTTP request, whatever the settings say."""
+    try:
+        get_http_request()
+    except RuntimeError:
+        return False
+    return True
+
+
 # =============================================================================
 # MCP Tools (only 2 exposed)
 # =============================================================================
@@ -253,7 +259,8 @@ async def nix(
     query: Annotated[
         str,
         "Search term for 'search', exact name for 'info', prefix path for 'browse'. "
-        "For flake-inputs: input_name or input:path. For store: absolute /nix/store/ path. "
+        "For flake-inputs: input_name or input:path (needs a flake.lock; downloads missing inputs). "
+        "For store: absolute /nix/store/ path. "
         "Leave empty for 'stats'/'channels'.",
     ] = "",
     source: Annotated[
@@ -492,9 +499,7 @@ async def nix(
         return await asyncio.to_thread(_list_channels)
 
     elif action == "flake-inputs":
-        if os.environ.get("MCP_NIXOS_TRANSPORT", "").strip().lower() == "http" and not env_bool(
-            "MCP_NIXOS_ALLOW_FLAKE_INPUTS"
-        ):
+        if _over_http() and not env_bool("MCP_NIXOS_ALLOW_FLAKE_INPUTS"):
             return error("flake-inputs is disabled over HTTP transport; set MCP_NIXOS_ALLOW_FLAKE_INPUTS=1 to enable")
 
         # Known source names mean the current project; anything else is a flake directory
@@ -541,6 +546,8 @@ async def nix(
         return await _check_binary_cache(query, version, system)
 
     elif action == "store":
+        if _over_http() and not env_bool("MCP_NIXOS_ALLOW_STORE"):
+            return error("store is disabled over HTTP transport; set MCP_NIXOS_ALLOW_STORE=1 to enable")
         if type not in ["ls", "read"]:
             return error(
                 "Type must be one of: ls, read for store. "
@@ -695,7 +702,15 @@ def main() -> None:
                 raise ValueError("MCP_NIXOS_PATH must not contain '//'")
 
             stateless_http = env_bool("MCP_NIXOS_STATELESS_HTTP", default=False)
-            mcp.run(transport="http", host=host, port=port, path=path, stateless_http=stateless_http)
+            # More names come from FASTMCP_HTTP_ALLOWED_HOSTS and FASTMCP_HTTP_ALLOWED_ORIGINS.
+            mcp.run(
+                transport="http",
+                host=host,
+                port=port,
+                path=path,
+                stateless_http=stateless_http,
+                host_origin_protection=True,
+            )
         else:
             raise ValueError("MCP_NIXOS_TRANSPORT must be one of: stdio, http")
     except KeyboardInterrupt:
@@ -763,9 +778,7 @@ __all__ = [
     "_format_size",
     "NarInfo",
     "_parse_narinfo",
-    "_validate_store_path",
-    "_is_binary_file",
-    "_read_file_with_limit",
+    "_resolve_store_path",
     "_check_nix_available",
     # Channel functions
     "get_channels",
@@ -837,8 +850,6 @@ __all__ = [
     "_info_nixhub",
     # Flake inputs functions
     "_run_nix_command",
-    "_get_flake_inputs",
-    "_flatten_inputs",
     "_flake_inputs_list",
     "_flake_inputs_ls",
     "_flake_inputs_read",

@@ -118,8 +118,23 @@ opencode (`opencode.json`):
 | `MCP_NIXOS_STATELESS_HTTP` | `1` disables per-client session state |
 | `MCP_NIXOS_ELASTICSEARCH_URL` | Replace the search.nixos.org backend (local testing) |
 | `MCP_NIXOS_ALLOW_FLAKE_INPUTS` | `1` allows `flake-inputs` over HTTP (it is refused there by default) |
+| `MCP_NIXOS_ALLOW_STORE` | `1` allows `store` over HTTP (it is refused there by default) |
+| `FASTMCP_HTTP_ALLOWED_HOSTS`, `FASTMCP_HTTP_ALLOWED_ORIGINS` | JSON lists of more host names and web origins for HTTP mode, see below |
 | `MCP_NIXARCHY_OPTIONS` | Path or URL of a nixarchy `options.json` |
 | `MCP_NIXARCHY_DOCS` | Directory holding the nixarchy docs (`manual/*.md`, `llms.txt`) |
+
+**HTTP host names:** the HTTP server answers only to `127.0.0.1`, `localhost`, `::1` and the address in
+`MCP_NIXOS_HOST`. Any other host name gets status 421, any other web origin 403. To allow more, for
+example behind a reverse proxy, give JSON lists:
+
+```bash
+FASTMCP_HTTP_ALLOWED_HOSTS='["mcp.example.org"]' \
+FASTMCP_HTTP_ALLOWED_ORIGINS='["https://mcp.example.org"]' \
+MCP_NIXOS_TRANSPORT=http mcp-nixarchy
+```
+
+Origins matter only for clients that run in a browser. HTTP mode has no login, so put one in the proxy
+if others can reach it.
 
 **flake-inputs path rule:** `source` may name a flake directory only under the current working
 directory of the server or `$HOME`. Anything else returns `SECURITY_ERROR`, and unknown names return
@@ -131,14 +146,30 @@ directory and leave `source` out:
 ```
 
 With the package installed, `exec mcp-nixarchy` works too, and some clients have a `cwd` setting that does
-the same. If you cannot write to the directory, its `flake.lock` must be up to date.
+the same.
+
+**flake-inputs works from `flake.lock`:** it checks every locked input, then lets nix download the ones
+that are missing. It never evaluates `flake.nix` and never writes to the project. Inputs with git
+submodules or LFS files are listed, but cannot be opened.
+
+## Changes in v5
+
+STDIO users are affected only by the last three.
+
+| Change | What to do |
+|--------|------------|
+| HTTP mode answers only to local names and `MCP_NIXOS_HOST` (status 421 or 403 otherwise) | List your names in `FASTMCP_HTTP_ALLOWED_HOSTS`, and web clients in `FASTMCP_HTTP_ALLOWED_ORIGINS` |
+| `store` is off over HTTP | Set `MCP_NIXOS_ALLOW_STORE=1` on the server |
+| `flake-inputs` needs a `flake.lock`, and no longer creates or updates it | Run `nix flake lock` in the project |
+| `flake-inputs` refuses a project with a local input (absolute `path:`, `file:`), and does not open inputs with git submodules or LFS files | Use a remote address for the input, or read the files directly |
+| `store` serves only paths inside `/nix/store/<hash>-<name>`, and one answer holds at most 256 KB | Read a large file in the store with other tools |
 
 ## Development
 
 ```bash
 nix develop           # dev shell; `run`, `run-tests`, `lint`, `format`, `typecheck`, `build`
-pytest -m unit        # offline tests
-pytest -m integration # hits real APIs
+pytest -m "not integration" # offline tests
+pytest -m integration       # hits real APIs
 ruff check . && ruff format --check . && mypy mcp_nixos
 ```
 

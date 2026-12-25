@@ -1,169 +1,160 @@
 """Direct /nix/store path inspection for MCP-NixOS server.
 
-Exposes ls/read over an explicit absolute store path. Reuses the same safety
-guarantees as `flake_inputs`: paths are resolved and must stay under
-`/nix/store/`, and binary files are refused with a size-annotated error.
-Unlike `flake_inputs`, no `nix` subprocess is required — files are read
-directly from disk.
+Exposes ls/read over an explicit absolute store path, read directly from disk
+without a `nix` subprocess. A path is resolved once, must end up inside a store
+object, and the resolved path is the one that is opened. `flake_inputs` uses the
+same two functions, so there is one set of limits.
 """
 
 import asyncio
+import io
 import os
 import stat
 
-from ..config import MAX_FILE_SIZE
-from ..utils import (
-    _format_size,
-    _is_binary_file,
-    _read_file_with_limit,
-    _validate_store_path,
-    error,
-)
+from ..config import MAX_FILE_SIZE, MAX_STORE_ENTRIES, MAX_STORE_OUTPUT
+from ..utils import _format_size, _resolve_store_path, error
+
+_MAX_LINK_TARGET = 200
 
 
-def _validate_query(query: str) -> tuple[bool, str, str]:
-    """Check a user-supplied store path for structural problems.
-
-    The returned path is the stripped input — not canonicalised. Callers that
-    need to cross filesystem boundaries safely should rely on
-    `_validate_store_path` (which already rejects traversal attempts) rather
-    than re-deriving from this value. Returns `(ok, path, error_message)`.
-    """
-    if not query or not query.strip():
-        return False, "", "Store path required (e.g., '/nix/store/<hash>-<name>')"
-
+def _check_query(query: str) -> tuple[str, str]:
+    """Return (resolved path, error message) for a user-supplied store path; one of them is empty."""
     path = query.strip()
-
+    if not path:
+        return "", "Store path required (e.g., '/nix/store/<hash>-<name>')"
     if not path.startswith("/"):
-        return False, "", f"Absolute store path required, got {query!r}"
-
-    if not _validate_store_path(path):
-        return False, "", f"Invalid store path: must stay within /nix/store/, got {query!r}"
-
-    return True, path, ""
-
-
-def _scan_directory(target_path: str) -> tuple[list[str], list[tuple[str, int | None]]]:
-    """Collect (dirs, files-with-sizes) for a directory in one sync pass.
-
-    Raises PermissionError / OSError on listdir failure so the caller can
-    distinguish them. Per-entry stat failures fall back to `size=None`.
-    """
-    entries = os.listdir(target_path)
-    dirs: list[str] = []
-    files: list[tuple[str, int | None]] = []
-    for entry in sorted(entries):
-        entry_path = os.path.join(target_path, entry)
-        try:
-            st = os.stat(entry_path)
-            if stat.S_ISDIR(st.st_mode):
-                dirs.append(entry)
-            else:
-                files.append((entry, st.st_size))
-        except OSError:
-            files.append((entry, None))
-    return dirs, files
+        return "", f"Absolute store path required, got {query!r}"
+    resolved = _resolve_store_path(path)
+    if resolved is None:
+        return "", f"Invalid store path: must stay within /nix/store/<hash>-<name>, got {query!r}"
+    return resolved, ""
 
 
-async def _store_ls(query: str, limit: int) -> str:
-    """List the contents of a directory inside /nix/store.
+def _printable(name: str) -> str:
+    """Replace the bytes of a file name that are not valid UTF-8."""
+    return name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
-    `limit` caps how many entries (dirs + files combined, sorted with dirs
-    first) we actually print, so a caller passing `limit=1` against a large
-    store directory doesn't get the entire listing back.
-    """
-    ok, target_path, err_msg = _validate_query(query)
-    if not ok:
-        return error(err_msg, "INVALID_PATH")
 
-    if not os.path.exists(target_path):
-        return error(f"Path not found: {target_path}", "NOT_FOUND")
-
-    if not os.path.isdir(target_path):
-        return error(f"Not a directory: {target_path}", "NOT_DIRECTORY")
-
-    # Scan + per-entry stat run in a single worker thread so even large
-    # /nix/store directories never block the event loop.
+def _describe_entry(directory: str, name: str) -> str:
+    """Return a line for a file (with its size) or a link (with its target)."""
+    path = os.path.join(directory, name)
     try:
-        dirs, files = await asyncio.to_thread(_scan_directory, target_path)
+        info = os.lstat(path)
+        if not stat.S_ISLNK(info.st_mode):
+            return f"  {_printable(name)} ({_format_size(info.st_size)})"
+        target = _printable(os.readlink(path))
+    except OSError:
+        return f"  {_printable(name)}"
+    if len(target) > _MAX_LINK_TARGET:
+        target = target[:_MAX_LINK_TARGET] + "..."
+    return f"  {_printable(name)} -> {target}"
+
+
+def _list_directory(path: str, label: str, limit: int) -> str:
+    """List a directory (blocking). At most `limit` entries are shown, directories first."""
+    dirs: list[str] = []
+    others: list[str] = []
+    links = 0
+    stopped = False
+    try:
+        with os.scandir(path) as entries:
+            for entry in entries:
+                if len(dirs) + len(others) == MAX_STORE_ENTRIES:
+                    stopped = True
+                    break
+                if entry.is_dir(follow_symlinks=False):
+                    dirs.append(entry.name)
+                else:
+                    others.append(entry.name)
+                    links += entry.is_symlink()
+    except FileNotFoundError:
+        return error(f"Path not found: {label}", "NOT_FOUND")
+    except NotADirectoryError:
+        return error(f"Not a directory: {label}", "NOT_DIRECTORY")
     except PermissionError:
-        return error(f"Permission denied: {target_path}", "PERMISSION_ERROR")
+        return error(f"Permission denied: {label}", "PERMISSION_ERROR")
     except OSError as exc:
         return error(f"Cannot list directory: {exc}", "OS_ERROR")
 
-    total_dirs = len(dirs)
-    total_files = len(files)
-    total = total_dirs + total_files
+    total = len(dirs) + len(others)
     if total == 0:
-        return f"Directory '{target_path}' is empty."
+        return f"Directory '{label}' is empty."
 
-    # Truncate dirs+files as a single combined list, keeping dirs first
-    # (same display order as the non-truncated case).
-    shown_dirs = dirs[:limit]
-    remaining = max(0, limit - len(shown_dirs))
-    shown_files = files[:remaining]
-    shown_total = len(shown_dirs) + len(shown_files)
+    shown_dirs = sorted(dirs)[:limit]
+    shown_others = sorted(others)[: limit - len(shown_dirs)]
+    shown = len(shown_dirs) + len(shown_others)
 
-    header = f"Contents of {target_path} ({total_dirs} dirs, {total_files} files):"
-    if shown_total < total:
-        header += f" showing {shown_total} of {total}"
+    header = f"Contents of {label} ({len(dirs)} dirs, {len(others) - links} files"
+    header += f", {links} links):" if links else "):"
+    if shown < total:
+        header += f" showing {shown} of {total}"
+    if stopped:
+        header += f" (stopped after {MAX_STORE_ENTRIES} entries, there are more)"
+
     lines = [header, ""]
-
-    for name in shown_dirs:
-        lines.append(f"  {name}/")
-
-    for name, size in shown_files:
-        size_str = f" ({_format_size(size)})" if size is not None else ""
-        lines.append(f"  {name}{size_str}")
-
+    lines += [f"  {_printable(name)}/" for name in shown_dirs]
+    lines += [_describe_entry(path, name) for name in shown_others]
     return "\n".join(lines)
 
 
-async def _store_read(query: str, limit: int) -> str:
-    """Read a text file inside /nix/store with a line limit."""
-    ok, target_path, err_msg = _validate_query(query)
-    if not ok:
-        return error(err_msg, "INVALID_PATH")
-
-    if not os.path.exists(target_path):
-        return error(f"File not found: {target_path}", "NOT_FOUND")
-
-    if os.path.isdir(target_path):
-        return error(f"'{target_path}' is a directory. Use type='ls' to list contents.", "IS_DIRECTORY")
-
-    # Catch PermissionError before the broad OSError so permission problems
-    # surface cleanly instead of being flattened into OS_ERROR.
+def _read_text(path: str, label: str, limit: int) -> str:
+    """Read a text file (blocking). At most `limit` lines and MAX_STORE_OUTPUT bytes are returned."""
     try:
-        file_size = os.path.getsize(target_path)
+        # O_NONBLOCK: opening a pipe must not wait for a writer.
+        with open(path, "rb", opener=lambda p, flags: os.open(p, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return error(f"Not a regular file: {label}", "NOT_A_FILE")
+            size = _format_size(info.st_size)
+            if info.st_size > MAX_FILE_SIZE:
+                return error(f"File too large: {size} (max {_format_size(MAX_FILE_SIZE)})", "FILE_TOO_LARGE")
+            data = f.read(MAX_FILE_SIZE)
+    except FileNotFoundError:
+        return error(f"File not found: {label}", "NOT_FOUND")
+    except IsADirectoryError:
+        return error(f"'{label}' is a directory. Use type='ls' to list contents.", "IS_DIRECTORY")
     except PermissionError:
-        return error(f"Permission denied: {target_path}", "PERMISSION_ERROR")
-    except OSError as exc:
-        return error(f"Cannot access file: {exc}", "OS_ERROR")
-
-    if file_size > MAX_FILE_SIZE:
-        return error(
-            f"File too large: {_format_size(file_size)} (max {_format_size(MAX_FILE_SIZE)})",
-            "FILE_TOO_LARGE",
-        )
-
-    is_binary = await asyncio.to_thread(_is_binary_file, target_path)
-    if is_binary:
-        return error(
-            f"Binary file detected: {target_path} ({_format_size(file_size)})",
-            "BINARY_FILE",
-        )
-
-    try:
-        lines, total_lines = await asyncio.to_thread(_read_file_with_limit, target_path, limit)
-    except PermissionError:
-        return error(f"Permission denied: {target_path}", "PERMISSION_ERROR")
+        return error(f"Permission denied: {label}", "PERMISSION_ERROR")
     except OSError as exc:
         return error(f"Cannot read file: {exc}", "OS_ERROR")
 
-    header = [f"File: {target_path}", f"Size: {_format_size(file_size)}", ""]
+    if b"\x00" in data[:8192]:
+        return error(f"Binary file detected: {label} ({size})", "BINARY_FILE")
 
-    if total_lines > limit:
-        header.append(f"(Showing {limit} of {total_lines} lines)")
-        header.append("")
+    # newline=None reads \r\n and \r as line ends, like a file opened in text mode.
+    lines = [line.rstrip("\n") for line in io.StringIO(data.decode("utf-8", "replace"), newline=None)]
+    shown: list[str] = []
+    left = MAX_STORE_OUTPUT
+    stopped = False
+    for line in lines[:limit]:
+        encoded = line.encode()
+        if len(encoded) > left:
+            if left:
+                shown.append(encoded[:left].decode("utf-8", "ignore"))
+            stopped = True
+            break
+        shown.append(line)
+        left = max(0, left - len(encoded) - 1)
 
-    return "\n".join(header + lines)
+    header = [f"File: {label}", f"Size: {size}", ""]
+    if len(shown) < len(lines):
+        header += [f"(Showing {len(shown)} of {len(lines)} lines)", ""]
+    if stopped:
+        header += [f"(Stopped after {_format_size(MAX_STORE_OUTPUT)} of text)", ""]
+    return "\n".join(header + shown)
+
+
+async def _store_ls(query: str, limit: int) -> str:
+    """List the contents of a directory inside /nix/store."""
+    path, err_msg = await asyncio.to_thread(_check_query, query)
+    if err_msg:
+        return error(err_msg, "INVALID_PATH")
+    return await asyncio.to_thread(_list_directory, path, query.strip(), limit)
+
+
+async def _store_read(query: str, limit: int) -> str:
+    """Read a text file inside /nix/store."""
+    path, err_msg = await asyncio.to_thread(_check_query, query)
+    if err_msg:
+        return error(err_msg, "INVALID_PATH")
+    return await asyncio.to_thread(_read_text, path, query.strip(), limit)

@@ -1,24 +1,23 @@
-"""Flake inputs functionality for MCP-NixOS server."""
+"""Flake inputs functionality for MCP-NixOS server.
+
+The inputs come from the project's flake.lock. Each one is checked here, and nix
+is asked to fetch exactly the checked entries. The project's flake.nix is never
+evaluated and the project is never written to.
+"""
 
 import asyncio
+import contextlib
 import json
 import os
+import re
 import shutil
-import stat
+import signal
 from collections.abc import Callable, Coroutine
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from typing import Any
 
-from ..config import MAX_FILE_SIZE
-from ..utils import (
-    _format_size,
-    _is_binary_file,
-    _read_file_with_limit,
-    _validate_store_path,
-    error,
-)
-
-if TYPE_CHECKING:
-    pass  # Used to avoid circular imports at runtime
+from ..utils import _resolve_store_path, error
+from .store import _list_directory, _read_text
 
 
 def _check_nix_available() -> bool:
@@ -43,92 +42,168 @@ def _get_run_nix_command() -> Callable[..., Coroutine[Any, Any, tuple[bool, str,
     return server._run_nix_command
 
 
-def _get_get_flake_inputs() -> Callable[[str], Coroutine[Any, Any, tuple[bool, dict[str, Any] | None, str]]]:
-    """Get the _get_flake_inputs function, allowing for test mocking via server module."""
-    # pylint: disable=import-outside-toplevel
-    from .. import server
+async def _run_nix_command(args: list[str], stdin: str | None = None, timeout: int = 60) -> tuple[bool, str, str]:
+    """Run a nix command in its own process group. Returns (success, stdout, stderr).
 
-    return server._get_flake_inputs
-
-
-async def _run_nix_command(args: list[str], cwd: str | None = None, timeout: int = 60) -> tuple[bool, str, str]:
-    """Run a nix command asynchronously with timeout.
-
-    Returns (success, stdout, stderr).
+    The whole group is ended when the call times out, fails or is cancelled.
     """
-    process: asyncio.subprocess.Process | None = None
     try:
-        # nix flake commands require experimental features
-        full_args = ["nix", "--extra-experimental-features", "nix-command flakes"] + args
         process = await asyncio.create_subprocess_exec(
-            *full_args,
+            "nix",
+            "--extra-experimental-features",
+            "nix-command flakes fetch-tree",
+            *args,
+            stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            cwd=cwd,
+            cwd="/",
+            start_new_session=True,
         )
-        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
-        stdout_str = stdout.decode("utf-8", errors="replace")
-        stderr_str = stderr.decode("utf-8", errors="replace")
-        return process.returncode == 0, stdout_str, stderr_str
-    except TimeoutError:
-        # Kill the process and wait for it to terminate
-        if process is not None:
-            process.kill()
-            await process.wait()
-        return False, "", "Command timed out"
     except FileNotFoundError:
         return False, "", "nix command not found"
-    except Exception as e:
+    except OSError as e:
         return False, "", str(e)
 
-
-async def _get_flake_inputs(flake_dir: str) -> tuple[bool, dict[str, Any] | None, str]:
-    """Get flake inputs by running nix flake archive --json.
-
-    Returns (success, inputs_dict, error_message).
-    """
-    # Verify flake.nix exists
-    flake_path = os.path.join(flake_dir, "flake.nix")
-    if not os.path.isfile(flake_path):
-        return False, None, f"Not a flake directory: {flake_dir} (no flake.nix found)"
-
-    success, stdout, stderr = await _get_run_nix_command()(["flake", "archive", "--json"], cwd=flake_dir)
-    if not success:
-        # Check for common error patterns
-        if "experimental feature" in stderr.lower():
-            msg = "Flakes not enabled. Enable with: nix-command flakes experimental features"
-            return False, None, msg
-        if "does not provide attribute" in stderr:
-            return False, None, f"Invalid flake: {stderr.strip()}"
-        return False, None, f"Failed to get flake inputs: {stderr.strip()}"
-
+    finished = False
     try:
-        data = json.loads(stdout)
-        return True, data, ""
-    except json.JSONDecodeError as e:
-        return False, None, f"Failed to parse flake archive output: {e}"
+        data = None if stdin is None else stdin.encode()
+        stdout, stderr = await asyncio.wait_for(process.communicate(data), timeout=timeout)
+        finished = True
+        return process.returncode == 0, stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace")
+    except TimeoutError:
+        return False, "", "Command timed out"
+    finally:
+        if not finished:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            await process.wait()
 
 
-def _flatten_inputs(data: dict[str, Any], prefix: str = "") -> dict[str, str]:
-    """Flatten nested inputs from nix flake archive output.
+# =============================================================================
+# Reading and checking flake.lock
+# =============================================================================
 
-    Returns dict mapping input names (e.g., 'nixpkgs', 'flake-parts.nixpkgs-lib')
-    to their nix store paths.
-    """
-    result = {}
-    inputs = data.get("inputs", {})
+MAX_LOCK_SIZE = 1024 * 1024
+MAX_INPUTS = 1000
+MAX_NAME_LENGTH = 1000
+_FORGES = {"github", "gitlab", "sourcehut"}
+_URL_TYPES = {"git", "hg", "tarball", "file"}
+_REMOTE_URL_RE = re.compile(r"(https?|ssh|git)://[^/\s-]\S*")
 
-    for name, info in inputs.items():
-        full_name = f"{prefix}.{name}" if prefix else name
-        store_path = info.get("path", "")
-        if store_path:
-            result[full_name] = store_path
-        # Recursively flatten nested inputs
-        if "inputs" in info and info["inputs"]:
-            nested = _flatten_inputs(info, full_name)
-            result.update(nested)
 
+class LockError(Exception):
+    """flake.lock is missing, broken, or names an input that is not fetched."""
+
+
+@dataclass(frozen=True)
+class LockedInput:
+    """One input from flake.lock: either `fetch` for nix, or the reason why it is only listed."""
+
+    fetch: dict[str, Any] | None
+    note: str = ""
+
+
+def _read_lock(flake_dir: str) -> dict[str, Any]:
+    """Read flake.lock (blocking). Error messages never quote the file."""
+    if not os.path.isfile(os.path.join(flake_dir, "flake.nix")):
+        raise LockError(f"Not a flake directory: {flake_dir} (no flake.nix found)")
+    path = os.path.join(flake_dir, "flake.lock")
+    if not os.path.isfile(path):
+        raise LockError(f"No flake.lock in {flake_dir}. Run `nix flake lock` there first.")
+    try:
+        with open(path, "rb") as f:
+            data = f.read(MAX_LOCK_SIZE + 1)
+        if len(data) > MAX_LOCK_SIZE:
+            raise LockError("flake.lock is larger than 1 MB")
+        lock = json.loads(data)
+    except OSError as e:
+        raise LockError(f"Cannot read flake.lock: {e.strerror}") from None
+    except (ValueError, RecursionError):
+        raise LockError("flake.lock is not valid JSON") from None
+    if not isinstance(lock, dict):
+        raise LockError("flake.lock has an unknown format")
+    return lock
+
+
+def _check_input(name: str, locked: Any) -> LockedInput:
+    """Decide what may happen with one locked input. Anything not known to be remote is refused."""
+    if not isinstance(locked, dict) or not all(isinstance(v, str | int) for v in locked.values()):
+        raise LockError(f"Input '{name}' has an unknown format in flake.lock")
+    kind = locked.get("type")
+    if kind == "path" and not str(locked.get("path", "/")).startswith("/"):
+        return LockedInput(None, f"part of the flake that names it: {locked['path']}")
+    if kind in _URL_TYPES:
+        if not _REMOTE_URL_RE.fullmatch(str(locked.get("url", ""))):
+            raise LockError(f"Input '{name}' is a local or unknown address; only remote inputs are supported")
+    elif kind not in _FORGES:
+        raise LockError(f"Input '{name}' is local or of an unknown type; only remote inputs are supported")
+    if not locked.get("narHash"):
+        raise LockError(f"Input '{name}' has no narHash in flake.lock")
+    # The lock does not say where these extra files come from, so they cannot be checked.
+    for key, what in (("submodules", "git submodules"), ("lfs", "git LFS")):
+        if locked.get(key):
+            return LockedInput(None, f"not fetched: it uses {what}")
+    return LockedInput({k: v for k, v in locked.items() if k != "dir"})
+
+
+def _locked_inputs(lock: dict[str, Any]) -> dict[str, LockedInput]:
+    """Return every input by name, nested ones as `parent.child`. Raises when one is refused."""
+    result: dict[str, LockedInput] = {}
+    try:
+        nodes = lock["nodes"]
+        waiting = [("", lock["root"])]
+        while waiting:
+            parent, key = waiting.pop()
+            for name, target in nodes[key].get("inputs", {}).items():
+                if isinstance(target, list):  # `follows`: the same input under another name
+                    continue
+                full_name = f"{parent}.{name}" if parent else name
+                # Also ends a lock file that refers to itself.
+                if len(result) == MAX_INPUTS or len(full_name) > MAX_NAME_LENGTH:
+                    raise LockError(f"flake.lock has more than {MAX_INPUTS} inputs, or very long names")
+                result[full_name] = _check_input(full_name, nodes[target].get("locked"))
+                waiting.append((full_name, target))
+    except (KeyError, TypeError, AttributeError):
+        raise LockError("flake.lock has an unknown format") from None
     return result
+
+
+def _fetch_expression(entries: list[dict[str, Any]]) -> str:
+    """Return the fixed nix expression that fetches the entries, which go in as one JSON string."""
+    # Encoded twice: as JSON, then as a string literal. json.dumps leaves only ${ to escape for nix.
+    literal = json.dumps(json.dumps(entries)).replace("${", "\\${")
+    return f"map (entry: (builtins.fetchTree entry).outPath) (builtins.fromJSON {literal})"
+
+
+async def _fetch_inputs(inputs: dict[str, LockedInput]) -> dict[str, str]:
+    """Let nix fetch checked inputs and return their store paths by name."""
+    by_key = {json.dumps(i.fetch, sort_keys=True): i.fetch for i in inputs.values() if i.fetch}
+    if not by_key:
+        return {}
+    success, stdout, stderr = await _get_run_nix_command()(
+        ["eval", "--json", "--file", "-"], stdin=_fetch_expression(list(by_key.values()))
+    )
+    if not success:
+        raise LockError(f"Failed to fetch flake inputs: {stderr.strip()}")
+    try:
+        paths = json.loads(stdout)
+    except ValueError:
+        raise LockError("Unexpected answer from nix") from None
+    if not isinstance(paths, list) or len(paths) != len(by_key) or not all(isinstance(p, str) for p in paths):
+        raise LockError("Unexpected answer from nix")
+    if None in await asyncio.to_thread(lambda: [_resolve_store_path(p) for p in paths]):
+        raise LockError("Unexpected answer from nix")
+    found = dict(zip(by_key, paths, strict=True))
+    return {name: found[json.dumps(i.fetch, sort_keys=True)] for name, i in inputs.items() if i.fetch}
+
+
+def _inside_input(input_path: str, subpath: str) -> str | None:
+    """Resolve a path in an input once; return it only if it stays inside that input."""
+    root = _resolve_store_path(input_path)
+    resolved = _resolve_store_path(os.path.join(input_path, subpath)) if subpath else root
+    if root is None or resolved is None:
+        return None
+    return resolved if resolved == root or resolved.startswith(root + os.sep) else None
 
 
 # =============================================================================
@@ -140,191 +215,56 @@ async def _flake_inputs_list(flake_dir: str) -> str:
     """List all flake inputs with their store paths."""
     if not _get_check_nix_available()():
         return error("Nix is not installed or not in PATH", "NIX_NOT_FOUND")
-
-    success, data, err_msg = await _get_get_flake_inputs()(flake_dir)
-    if not success:
-        return error(err_msg, "FLAKE_ERROR")
-
-    if data is None:
-        return error("No flake data returned", "FLAKE_ERROR")
-
-    inputs = _flatten_inputs(data)
+    try:
+        inputs = _locked_inputs(await asyncio.to_thread(_read_lock, flake_dir))
+        paths = await _fetch_inputs(inputs)
+    except LockError as e:
+        return error(str(e), "FLAKE_ERROR")
     if not inputs:
         return "No inputs found for this flake."
 
-    # Get the flake's own path
-    flake_path = data.get("path", flake_dir)
-
-    lines = [f"Flake inputs ({len(inputs)} found):", f"Flake path: {flake_path}", ""]
-
-    for name, store_path in sorted(inputs.items()):
-        lines.append(f"* {name}")
-        lines.append(f"  {store_path}")
-        lines.append("")
-
+    lines = [f"Flake inputs ({len(inputs)} found):", f"Flake path: {os.path.abspath(flake_dir)}", ""]
+    for name, locked in sorted(inputs.items()):
+        lines += [f"* {name}", f"  {paths.get(name) or f'({locked.note})'}", ""]
     return "\n".join(lines).strip()
 
 
-async def _flake_inputs_ls(flake_dir: str, query: str, limit: int) -> str:
-    """List directory contents within a flake input.
+async def _open_input(flake_dir: str, name: str, subpath: str, limit: int, show: Callable[[str, str, int], str]) -> str:
+    """Fetch one input and show a path in it with `_list_directory` or `_read_text`."""
+    try:
+        inputs = _locked_inputs(await asyncio.to_thread(_read_lock, flake_dir))
+        if name not in inputs:
+            available = ", ".join(sorted(inputs)[:10])
+            more = f" ... and {len(inputs) - 10} more" if len(inputs) > 10 else ""
+            return error(f"Input '{name}' not found. Available: {available}{more}", "NOT_FOUND")
+        if not inputs[name].fetch:
+            return error(f"Input '{name}' cannot be opened ({inputs[name].note})", "NOT_FETCHED")
+        paths = await _fetch_inputs({name: inputs[name]})
+    except LockError as e:
+        return error(str(e), "FLAKE_ERROR")
 
-    Query format: 'input_name' or 'input_name:subpath'. At most `limit` entries are
-    printed (directories first).
-    """
+    path = await asyncio.to_thread(_inside_input, paths[name], subpath)
+    if path is None:
+        return error(f"Invalid path: must stay within {name}", "SECURITY_ERROR")
+    return await asyncio.to_thread(show, path, f"{name}:{subpath}" if subpath else name, limit)
+
+
+async def _flake_inputs_ls(flake_dir: str, query: str, limit: int) -> str:
+    """List a directory in a flake input. Query: 'input_name' or 'input_name:subpath'."""
     if not _get_check_nix_available()():
         return error("Nix is not installed or not in PATH", "NIX_NOT_FOUND")
-
-    # Parse query: input_name or input_name:path
-    if ":" in query:
-        input_name, subpath = query.split(":", 1)
-        subpath = subpath.lstrip("/")
-    else:
-        input_name = query
-        subpath = ""
-
-    success, data, err_msg = await _get_get_flake_inputs()(flake_dir)
-    if not success:
-        return error(err_msg, "FLAKE_ERROR")
-
-    if data is None:
-        return error("No flake data returned", "FLAKE_ERROR")
-
-    inputs = _flatten_inputs(data)
-
-    if input_name not in inputs:
-        available = ", ".join(sorted(inputs.keys())[:10])
-        more = f" ... and {len(inputs) - 10} more" if len(inputs) > 10 else ""
-        return error(f"Input '{input_name}' not found. Available: {available}{more}", "NOT_FOUND")
-
-    store_path = inputs[input_name]
-    target_path = os.path.join(store_path, subpath) if subpath else store_path
-
-    # Security: validate path stays within /nix/store/
-    if not _validate_store_path(target_path):
-        return error("Invalid path: must stay within /nix/store/", "SECURITY_ERROR")
-
-    if not os.path.exists(target_path):
-        return error(f"Path not found: {subpath or '/'} in {input_name}", "NOT_FOUND")
-
-    if not os.path.isdir(target_path):
-        return error(f"Not a directory: {subpath or '/'} in {input_name}", "NOT_DIRECTORY")
-
-    try:
-        entries = os.listdir(target_path)
-    except PermissionError:
-        return error(f"Permission denied: {subpath or '/'}", "PERMISSION_ERROR")
-    except OSError as e:
-        return error(f"Cannot list directory: {e}", "OS_ERROR")
-
-    if not entries:
-        return f"Directory '{subpath or '/'}' in {input_name} is empty."
-
-    # Sort and categorize entries
-    dirs: list[str] = []
-    files: list[tuple[str, int | None]] = []
-
-    for entry in sorted(entries):
-        entry_path = os.path.join(target_path, entry)
-        try:
-            st = os.stat(entry_path)
-            if stat.S_ISDIR(st.st_mode):
-                dirs.append(entry)
-            else:
-                files.append((entry, st.st_size))
-        except OSError:
-            files.append((entry, None))
-
-    display_path = f"{input_name}:{subpath}" if subpath else input_name
-    shown_dirs = dirs[:limit]
-    shown_files = files[: max(0, limit - len(shown_dirs))]
-    shown_total = len(shown_dirs) + len(shown_files)
-    header = f"Contents of {display_path} ({len(dirs)} dirs, {len(files)} files):"
-    if shown_total < len(dirs) + len(files):
-        header += f" showing {shown_total} of {len(dirs) + len(files)}"
-    lines = [header, ""]
-
-    for name in shown_dirs:
-        lines.append(f"  {name}/")
-
-    for name, size in shown_files:
-        size_str = f" ({_format_size(size)})" if size is not None else ""
-        lines.append(f"  {name}{size_str}")
-
-    return "\n".join(lines)
+    name, _, subpath = query.partition(":")
+    return await _open_input(flake_dir, name, subpath.lstrip("/"), limit, _list_directory)
 
 
 async def _flake_inputs_read(flake_dir: str, query: str, limit: int) -> str:
-    """Read a file from a flake input.
-
-    Query format: 'input_name:path/to/file'
-    """
+    """Read a file from a flake input. Query: 'input_name:path/to/file'."""
     if not _get_check_nix_available()():
         return error("Nix is not installed or not in PATH", "NIX_NOT_FOUND")
-
-    # Parse query: input_name:path
     if ":" not in query:
         return error("Read requires 'input:path' format (e.g., 'nixpkgs:flake.nix')", "INVALID_FORMAT")
-
-    input_name, file_path = query.split(":", 1)
-    file_path = file_path.lstrip("/")
-
-    if not file_path:
+    name, _, subpath = query.partition(":")
+    subpath = subpath.lstrip("/")
+    if not subpath:
         return error("File path required (e.g., 'nixpkgs:flake.nix')", "INVALID_FORMAT")
-
-    success, data, err_msg = await _get_get_flake_inputs()(flake_dir)
-    if not success:
-        return error(err_msg, "FLAKE_ERROR")
-
-    if data is None:
-        return error("No flake data returned", "FLAKE_ERROR")
-
-    inputs = _flatten_inputs(data)
-
-    if input_name not in inputs:
-        available = ", ".join(sorted(inputs.keys())[:10])
-        more = f" ... and {len(inputs) - 10} more" if len(inputs) > 10 else ""
-        return error(f"Input '{input_name}' not found. Available: {available}{more}", "NOT_FOUND")
-
-    store_path = inputs[input_name]
-    target_path = os.path.join(store_path, file_path)
-
-    # Security: validate path stays within /nix/store/
-    if not _validate_store_path(target_path):
-        return error("Invalid path: must stay within /nix/store/", "SECURITY_ERROR")
-
-    if not os.path.exists(target_path):
-        return error(f"File not found: {file_path} in {input_name}", "NOT_FOUND")
-
-    if os.path.isdir(target_path):
-        return error(f"'{file_path}' is a directory. Use type='ls' to list contents.", "IS_DIRECTORY")
-
-    # Check file size
-    try:
-        file_size = os.path.getsize(target_path)
-    except OSError as e:
-        return error(f"Cannot access file: {e}", "OS_ERROR")
-
-    if file_size > MAX_FILE_SIZE:
-        return error(f"File too large: {_format_size(file_size)} (max {_format_size(MAX_FILE_SIZE)})", "FILE_TOO_LARGE")
-
-    # Check for binary content (in thread pool to avoid blocking)
-    is_binary = await asyncio.to_thread(_is_binary_file, target_path)
-    if is_binary:
-        return error(f"Binary file detected: {file_path} ({_format_size(file_size)})", "BINARY_FILE")
-
-    # Read file with line limit (in thread pool to avoid blocking)
-    try:
-        lines, total_lines = await asyncio.to_thread(_read_file_with_limit, target_path, limit)
-
-        header = [f"File: {input_name}:{file_path}", f"Size: {_format_size(file_size)}", ""]
-
-        if total_lines > limit:
-            header.append(f"(Showing {limit} of {total_lines} lines)")
-            header.append("")
-
-        return "\n".join(header + lines)
-
-    except PermissionError:
-        return error(f"Permission denied: {file_path}", "PERMISSION_ERROR")
-    except OSError as e:
-        return error(f"Cannot read file: {e}", "OS_ERROR")
+    return await _open_input(flake_dir, name, subpath, limit, _read_text)
