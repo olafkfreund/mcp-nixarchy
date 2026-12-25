@@ -266,7 +266,7 @@ States: not started, ready for owner, opened (link), accepted, rejected
 - PR 3: not started
 - PR 4: not started
 - PR 5: not started
-- PR 6: opened (https://github.com/utensils/mcp-nixos/pull/238, commit 151c7c9 on ec266c0)
+- PR 6: opened (https://github.com/utensils/mcp-nixos/pull/238, commits 151c7c9 and 66b203c on ec266c0)
 - PR 7: not started
 - PR 8: not started
 
@@ -285,8 +285,9 @@ One `- <n>:` line per step (command → result, with the branch commit), a
 - 6: rebased on ec266c0 after #237 merged; only the import lines conflicted, and the added and removed lines equal the approved diff
 - 6: `pytest tests/ -m "not integration"` on 151c7c9 → 486 passed, 1 skipped; `pytest tests/ -m integration` → 78 passed; ruff check and mypy → exit 0; ruff format flags only `website/usage.md`, which the PR does not touch
 - 6 red: `pytest tests/test_main.py -k http_session` on 151c7c9 with the stalled-error test → 1 failed, 5 passed
-- 6: on 66b203c (local, not pushed) `pytest tests/ -m "not integration"` → 488 passed, 1 skipped; `pytest tests/ -m integration` → 78 passed; ruff check and mypy → exit 0
+- 6: on 66b203c `pytest tests/ -m "not integration"` → 488 passed, 1 skipped; `pytest tests/ -m integration` → 78 passed; ruff check and mypy → exit 0
 - 6 owner: "yes to all approved" on the diff and PR text, to post once #237 is merged, 2026-12-24
+- 6 owner: "do what is recommended and finish this.approved" on the fix diff, the new PR text and the reply to Copilot, 2026-12-25
 
 ## Review triage
 
