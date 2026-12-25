@@ -695,7 +695,15 @@ def main() -> None:
                 raise ValueError("MCP_NIXOS_PATH must not contain '//'")
 
             stateless_http = env_bool("MCP_NIXOS_STATELESS_HTTP", default=False)
-            mcp.run(transport="http", host=host, port=port, path=path, stateless_http=stateless_http)
+            # More names come from FASTMCP_HTTP_ALLOWED_HOSTS and FASTMCP_HTTP_ALLOWED_ORIGINS.
+            mcp.run(
+                transport="http",
+                host=host,
+                port=port,
+                path=path,
+                stateless_http=stateless_http,
+                host_origin_protection=True,
+            )
         else:
             raise ValueError("MCP_NIXOS_TRANSPORT must be one of: stdio, http")
     except KeyboardInterrupt:

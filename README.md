@@ -121,6 +121,19 @@ opencode (`opencode.json`):
 | `MCP_NIXARCHY_OPTIONS` | Path or URL of a nixarchy `options.json` |
 | `MCP_NIXARCHY_DOCS` | Directory holding the nixarchy docs (`manual/*.md`, `llms.txt`) |
 
+**HTTP host names:** the HTTP server answers only to `127.0.0.1`, `localhost`, `::1` and the address in
+`MCP_NIXOS_HOST`. Any other host name gets status 421, any other web origin 403. To allow more, for
+example behind a reverse proxy, give JSON lists:
+
+```bash
+FASTMCP_HTTP_ALLOWED_HOSTS='["mcp.example.org"]' \
+FASTMCP_HTTP_ALLOWED_ORIGINS='["https://mcp.example.org"]' \
+MCP_NIXOS_TRANSPORT=http mcp-nixarchy
+```
+
+Origins matter only for clients that run in a browser. HTTP mode has no login, so put one in the proxy
+if others can reach it.
+
 **flake-inputs path rule:** `source` may name a flake directory only under the current working
 directory of the server or `$HOME`. Anything else returns `SECURITY_ERROR`, and unknown names return
 "Unknown source". For a system flake elsewhere, such as a real `/etc/nixos`, start the server in that
