@@ -180,6 +180,10 @@ None yet.
 
 ## Evidence
 
+- 1 red: `pytest tests/test_main.py -k http_session` with the two new tests on the old code → 1 failed (three attempts, no Timeout), 3 passed
+- 1: `pytest tests/test_main.py` → 50 passed
+- O2: `pytest tests/test_main.py -k http_session` → stalled error is one request and a Timeout, a cut-off one is retried
+
 ## Review triage
 
 - codex-plan r1: not obtained (quota_exhausted, agent-mcp run 9f90abb5-fbf5-4bac-82b8-80a97abc356c)
