@@ -366,6 +366,8 @@ def _browse_options(source: str, prefix: str) -> str:
             categories = _count_categories(options)
 
             results = [f"{source_name} categories ({len(categories)} total):\n"]
+            if cache.origin:
+                results.insert(0, f"Source: {cache.origin}")
             sorted_cats = sorted(categories.items(), key=lambda x: (-x[1], x[0]))
             for cat, count in sorted_cats:
                 results.append(f"* {cat} ({count} options)")

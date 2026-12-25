@@ -715,7 +715,8 @@ def _declarations(value: Any) -> str:
     if isinstance(value, str):
         return value
     if isinstance(value, list):
-        return ", ".join(str(d) for d in value)
+        # The published file mixes plain paths with {"name": ..., "url": ...} entries.
+        return ", ".join(str(d.get("url") or d.get("name") or "") if isinstance(d, dict) else str(d) for d in value)
     return ""
 
 

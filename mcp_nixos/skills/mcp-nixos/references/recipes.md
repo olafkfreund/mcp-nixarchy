@@ -67,7 +67,7 @@ Omit `query` to list top-level categories with counts, then drill in:
 {"action": "flake-inputs", "type": "read", "query": "nixpkgs:pkgs/by-name/mc/mcp-nixos/package.nix", "limit": 200}
 ```
 
-Pass `source` as a directory path (e.g., `"/path/to/flake"`) when inspecting a flake outside the current working directory. Transitive inputs use dot-flattened names like `"flake-parts.nixpkgs-lib:flake.nix"`.
+Pass `source` as a directory path (e.g., `"/home/me/my-flake"`) to inspect another flake. It must be under the server's working directory or `$HOME`; for a flake elsewhere, start the server in that directory and omit `source`. Transitive inputs use dot-flattened names like `"flake-parts.nixpkgs-lib:flake.nix"`.
 
 When you already have a `/nix/store/<hash>-<name>` path (from `flake-inputs`, `nixhub`, or `cache`), inspect it directly without needing the `nix` CLI:
 
