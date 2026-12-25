@@ -1,5 +1,29 @@
 # Changelog
 
+## [5.0.0](https://github.com/olafkfreund/mcp-nixarchy/compare/v4.0.2...v5.0.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* `store` is off over HTTP; set `MCP_NIXOS_ALLOW_STORE=1` on the server to allow it
+* `flake-inputs` needs a `flake.lock` and no longer creates or updates it; run `nix flake lock` in the project
+* `flake-inputs` refuses projects with local inputs and does not open inputs with git submodules or LFS files; use a remote address or read those files directly
+* `store` serves only paths inside a store object, with at most 256 KB per answer; read larger files with other tools
+* HTTP mode answers only to local host names and `MCP_NIXOS_HOST`; allow more with `FASTMCP_HTTP_ALLOWED_HOSTS` and `FASTMCP_HTTP_ALLOWED_ORIGINS`
+
+### Features
+
+* `flake-inputs` needs a `flake.lock` and no longer creates or updates it; run `nix flake lock` in the project ([08673d4](https://github.com/olafkfreund/mcp-nixarchy/commit/08673d4b87b00dcac15b54ed61197b699139fdf2))
+* `flake-inputs` refuses projects with local inputs and does not open inputs with git submodules or LFS files; use a remote address or read those files directly ([08673d4](https://github.com/olafkfreund/mcp-nixarchy/commit/08673d4b87b00dcac15b54ed61197b699139fdf2))
+* `store` is off over HTTP; set `MCP_NIXOS_ALLOW_STORE=1` on the server to allow it ([08673d4](https://github.com/olafkfreund/mcp-nixarchy/commit/08673d4b87b00dcac15b54ed61197b699139fdf2))
+* `store` serves only paths inside a store object, with at most 256 KB per answer; read larger files with other tools ([08673d4](https://github.com/olafkfreund/mcp-nixarchy/commit/08673d4b87b00dcac15b54ed61197b699139fdf2))
+* HTTP mode answers only to local host names and `MCP_NIXOS_HOST`; allow more with `FASTMCP_HTTP_ALLOWED_HOSTS` and `FASTMCP_HTTP_ALLOWED_ORIGINS` ([08673d4](https://github.com/olafkfreund/mcp-nixarchy/commit/08673d4b87b00dcac15b54ed61197b699139fdf2))
+
+
+### Bug Fixes
+
+* nix no longer keeps running after a cancelled or timed-out call ([08673d4](https://github.com/olafkfreund/mcp-nixarchy/commit/08673d4b87b00dcac15b54ed61197b699139fdf2))
+
 ## [4.0.2](https://github.com/olafkfreund/mcp-nixarchy/compare/v4.0.1...v4.0.2) (2026-12-25)
 
 
