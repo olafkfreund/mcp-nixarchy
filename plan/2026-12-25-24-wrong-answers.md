@@ -184,6 +184,9 @@ None yet.
 - 1: `pytest tests/test_main.py` → 50 passed
 - O2: `pytest tests/test_main.py -k http_session` → stalled error is one request and a Timeout, a cut-off one is retried
 - 2: `flake.nix` → both test commands use `-m "not integration"`
+- O3: `nix build -L` → 539 passed, 2 skipped, 80 live tests deselected
+- 3 red: `pytest tests/test_nixarchy.py` with the new tests on the old code → 2 failed (raw dict in "Declared in", no Source line)
+- 3: `pytest tests -m "not integration"` → 542 passed, 1 skipped; live `info programs.nixarchy.enable` ends with a GitHub link
 
 ## Review triage
 

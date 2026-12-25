@@ -148,7 +148,7 @@ const nixToolParams = Type.Object({
 		description:
 			"One of: search, info, stats, browse, channels, flake-inputs, cache, store. " +
 			"search = keyword lookup; info = details for a specific name; " +
-			"browse = walk an option hierarchy by prefix (home-manager/darwin/nixvim/nvf/noogle only); " +
+			"browse = walk an option hierarchy by prefix (home-manager/darwin/nixvim/nvf/noogle/nixarchy only); " +
 			"store = read files or list directories at an explicit /nix/store/ path.",
 	}),
 	query: Type.Optional(
@@ -163,7 +163,8 @@ const nixToolParams = Type.Object({
 		Type.String({
 			description:
 				"Data source for search/info/stats/browse/cache. One of: nixos (default), " +
-				"home-manager, darwin, flakes, flakehub, nixvim, nvf, wiki, nix-dev, noogle, nixhub. " +
+				"home-manager, darwin, flakes, flakehub, nixvim, nvf, wiki, nix-dev, noogle, nixhub, " +
+				"nixarchy (its options), nixarchy-docs (its manual). " +
 				"For action=flake-inputs, this may instead be a path to a flake directory; " +
 				"omit/default to use the current project. Ignored by action=store.",
 		}),
@@ -218,7 +219,7 @@ const nixToolDescription = [
 	"",
 	"Notes:",
 	"  - To search NixOS options, use action=search with type=options. Do NOT use action=browse for source=nixos.",
-	"  - action=browse walks a pre-indexed option tree and only supports home-manager, darwin, nixvim, nvf, or noogle.",
+	"  - action=browse walks a pre-indexed option tree and only supports home-manager, darwin, nixvim, nvf, noogle, or nixarchy.",
 	"  - NVF's canonical paths are vim.*; programs.nvf.vim.* is shorthand and programs.nvf.settings.vim.* is the module-path alias.",
 	"  - For source=nix-dev, action=info returns the page markdown. Query accepts a bare docname ('tutorials/nix-language'), the URL printed by nix-dev search ('https://nix.dev/tutorials/nix-language'), or a rendered '.html' URL.",
 	"  - Omit optional parameters; don't pass empty strings.",
@@ -235,7 +236,8 @@ const nixTool = defineTool({
 		"Prefer the nix tool over web search for NixOS-related package, option, flake, wiki, nix.dev, and cache questions.",
 		'To search NixOS options: {"action": "search", "query": "<keyword>", "type": "options"}.',
 		'To inspect a NixOS option: {"action": "info", "query": "<option.path>", "type": "option"}.',
-		"action=browse is for walking option prefixes in home-manager, darwin, nixvim, nvf, or noogle only — never with source=nixos.",
+		'To inspect a nixarchy option: {"action": "info", "source": "nixarchy", "query": "programs.nixarchy.enable"}.',
+		"action=browse is for walking option prefixes in home-manager, darwin, nixvim, nvf, noogle, or nixarchy only — never with source=nixos.",
 	],
 	parameters: nixToolParams,
 	async execute(_toolCallId: string, params: NixToolParams, signal: AbortSignal | undefined) {

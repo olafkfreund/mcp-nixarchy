@@ -2,7 +2,7 @@
 name: nixos-option-verification
 description: >-
   REQUIRED before writing or editing NixOS, Home Manager, nix-darwin, Nixvim,
-  or NVF module configurations (`configuration.nix`, `home.nix`, darwin/Neovim
+  NVF, or nixarchy module configurations (`configuration.nix`, `home.nix`, darwin/Neovim
   modules). Always call mcp-nixos to verify current, non-deprecated option
   paths (such as migrated `settings = {}` attrsets), value types, and defaults
   instead of guessing from memory. Do not use for plain package derivations,
@@ -28,6 +28,7 @@ Pick the right `mcp-nixos` `source` and strip host-wrapper prefixes before query
 | **nix-darwin** | `darwinConfigurations`, macOS defaults, Homebrew, launchd | `"darwin"` | Use full darwin path (`system.defaults.*`; exact case-sensitive `info`) | `search`, `info`, `browse` |
 | **Nixvim** | `programs.nixvim.*`, standalone Nixvim flake | `"nixvim"` | **Strip `programs.nixvim.`** — Nixvim does not auto-normalize (query `plugins.telescope.enable`) | `search`, `info`, `browse` |
 | **NVF** | `programs.nvf.settings.vim.*` or standalone NVF config | `"nvf"` | `programs.nvf.[settings.]vim.*` auto-normalizes to `vim.*` (wrapper options like `programs.nvf.enable` are outside NVF's catalogue) | `search`, `info`, `browse` |
+| **nixarchy** | `programs.nixarchy.*` on a nixarchy system | `"nixarchy"` | Use full path (`programs.nixarchy.enable`; exact case-sensitive `info`) | `search`, `info`, `browse` |
 
 Do not mix module systems: an option that exists in Home Manager (e.g., `programs.git.settings`) may not exist under the same path in NixOS, and system-level services (`services.postgresql.*`, `networking.firewall.*`) live in NixOS, not Home Manager.
 

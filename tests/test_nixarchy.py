@@ -30,6 +30,11 @@ OPTIONS = {
         "type": "submodule",
         "description": "MCP server settings for the nixarchy assistant.",
         "example": {"text": "{ enable = true; }"},
+        "declarations": [
+            {"name": "<nixarchy/modules/nixos.nix>", "url": "https://example.org/modules/nixos.nix"},
+            {"name": "<nixarchy/modules/mcp.nix>"},
+            "modules/plain.nix",
+        ],
     },
     "home-manager.users.<name>.programs.nixarchy.neovim.enable": {
         "type": "boolean",
@@ -65,6 +70,18 @@ def test_info_fields():
     assert "Declared in: /nix/store/x-nixarchy/modules/default.nix" in result
     assert "Example:" not in result
     assert "Example: { enable = true; }" in _info_nixarchy_options("programs.nixarchy.mcp")
+
+
+@pytest.mark.unit
+def test_info_declared_in_reads_urls_names_and_paths():
+    result = _info_nixarchy_options("programs.nixarchy.mcp")
+    assert "Declared in: https://example.org/modules/nixos.nix, <nixarchy/modules/mcp.nix>, modules/plain.nix" in result
+
+
+@pytest.mark.unit
+def test_browse_categories_say_where_the_data_came_from(fresh_cache):
+    result = _browse_options("nixarchy", "")
+    assert result.startswith(f"Source: custom ({fresh_cache})")
 
 
 @pytest.mark.unit
