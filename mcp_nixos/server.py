@@ -259,7 +259,8 @@ async def nix(
     query: Annotated[
         str,
         "Search term for 'search', exact name for 'info', prefix path for 'browse'. "
-        "For flake-inputs: input_name or input:path. For store: absolute /nix/store/ path. "
+        "For flake-inputs: input_name or input:path (needs a flake.lock; downloads missing inputs). "
+        "For store: absolute /nix/store/ path. "
         "Leave empty for 'stats'/'channels'.",
     ] = "",
     source: Annotated[

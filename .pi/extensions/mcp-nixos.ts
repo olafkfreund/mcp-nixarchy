@@ -155,6 +155,7 @@ const nixToolParams = Type.Object({
 			"One of: search, info, stats, browse, channels, flake-inputs, cache, store. " +
 			"search = keyword lookup; info = details for a specific name; " +
 			"browse = walk an option hierarchy by prefix (home-manager/darwin/nixvim/nvf/noogle/nixarchy only); " +
+			"flake-inputs = inputs in a project's flake.lock, downloaded when missing; " +
 			"store = read files or list directories at an explicit /nix/store/ path.",
 	}),
 	query: Type.Optional(

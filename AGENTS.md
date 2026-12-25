@@ -55,7 +55,7 @@ Only **2 MCP tools** are exposed (consolidated from 17 in v1.0):
 - Package metadata: NixHub.io API for license, homepage, store paths
 - Binary cache status: cache.nixos.org narinfo queries
 - Flakes: search.nixos.org flake index
-- Local flake inputs: Direct access to /nix/store via `nix flake archive`
+- Local flake inputs: `flake.lock`, with the checked inputs fetched by `builtins.fetchTree`
 - nixarchy options: `$MCP_NIXARCHY_OPTIONS`, then `/etc/nixarchy/options.json`, then the nixarchy GitHub release asset
 - nixarchy manual: `$MCP_NIXARCHY_DOCS`, then `/etc/nixarchy/docs`, then the nixarchy GitHub repository
 
@@ -176,11 +176,13 @@ pytest tests/ -k "nixos" -v
 1. **Channel Resolution**: The server dynamically discovers available NixOS channels on startup. "stable" always maps to the current stable release.
 2. **Error Handling**: All tools return helpful plain text error messages. API failures gracefully degrade.
 3. **Process-local Caching**: There is no persistent cache or database. Catalogue-style sources such as Home Manager, nix-darwin, Nixvim, NVF, Noogle, and nix.dev are cached in memory for the lifetime of the server process; other queries hit live APIs.
-4. **Async Everything**: Version 1.0.1 migrated to FastMCP (currently FastMCP 4.x on MCP SDK 2.x, which speaks protocol revision 2026-07-28; `fastmcp>=4.0.0` in `pyproject.toml`). All tools are async functions. All blocking HTTP calls and file I/O are wrapped in `asyncio.to_thread()` to prevent blocking the event loop.
+4. **Async Everything**: Version 1.0.1 migrated to FastMCP (currently FastMCP 4.x on MCP SDK 2.x, which speaks protocol revision 2026-07-28; `fastmcp>=4.0.0,<5` in `pyproject.toml`). All tools are async functions. All blocking HTTP calls and file I/O are wrapped in `asyncio.to_thread()` to prevent blocking the event loop.
 5. **Plain Text Output**: All responses are formatted as human-readable plain text. Never return raw JSON or XML to users.
 6. **Environment Variables**:
    - `MCP_NIXOS_ELASTICSEARCH_URL` overrides the NixOS search backend for local testing.
    - `MCP_NIXOS_ALLOW_FLAKE_INPUTS=1` allows the `flake-inputs` action over HTTP transport (refused by default).
+   - `MCP_NIXOS_ALLOW_STORE=1` allows the `store` action over HTTP transport (refused by default).
+   - `FASTMCP_HTTP_ALLOWED_HOSTS` and `FASTMCP_HTTP_ALLOWED_ORIGINS` (JSON lists) add host names and web origins that HTTP mode accepts. Loopback names and `MCP_NIXOS_HOST` are always accepted; the check cannot be turned off.
    - `MCP_NIXARCHY_OPTIONS` points the `nixarchy` source at a local `options.json` (path or URL).
    - `MCP_NIXARCHY_DOCS` points the `nixarchy-docs` source at a local docs directory.
    - `MCP_NIXOS_TRANSPORT` selects transport: `stdio` (default) or `http`.
@@ -188,7 +190,7 @@ pytest tests/ -k "nixos" -v
    - `MCP_NIXOS_PORT` configures the HTTP bind port (default: `8000`).
    - `MCP_NIXOS_PATH` configures the HTTP MCP endpoint path (default: `/mcp`); must be an absolute non-empty path.
    - `MCP_NIXOS_STATELESS_HTTP=1` disables per-client session state for HTTP.
-7. **Flake Inputs**: The `flake-inputs` action requires nix to be installed locally. It uses `nix flake archive --json` to discover inputs and their store paths, with security validation to ensure paths stay within `/nix/store/`. A `source` that is a flake directory must be under the current directory or `$HOME`. For a flake elsewhere, start the server in that flake's directory and omit `source`.
+7. **Flake Inputs**: The `flake-inputs` action requires nix to be installed locally. It reads the project's `flake.lock`, checks every input (nested ones included), and asks nix to fetch only the checked entries; the project's `flake.nix` is never evaluated and the project is never written to. A project with a local input is refused; inputs with git submodules or LFS are only listed. A `source` that is a flake directory must be under the current directory or `$HOME`. For a flake elsewhere, start the server in that flake's directory and omit `source`.
 8. **Binary Cache Status**: The `cache` action queries cache.nixos.org to check if packages have pre-built binaries. It uses NixHub to resolve package versions to store paths, then checks narinfo availability.
 9. **NixHub Source**: The `nixhub` source provides rich package metadata including license, homepage, programs, and store paths via the search.devbox.sh API.
 10. **NVF Source**: The `nvf` source tracks NVF's latest published unstable options. Its canonical names are `vim.*`; callers may also use `programs.nvf.vim.*` or `programs.nvf.settings.vim.*`, which normalize to the canonical path before search, info, or browse operations.
