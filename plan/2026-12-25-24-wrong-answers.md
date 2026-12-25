@@ -187,6 +187,8 @@ None yet.
 - O3: `nix build -L` → 539 passed, 2 skipped, 80 live tests deselected
 - 3 red: `pytest tests/test_nixarchy.py` with the new tests on the old code → 2 failed (raw dict in "Declared in", no Source line)
 - 3: `pytest tests -m "not integration"` → 542 passed, 1 skipped; live `info programs.nixarchy.enable` ends with a GitHub link
+- 4 red: `pytest tests/test_search_query.py tests/test_html_sources.py -k "several or Several"` on the old code → 5 failed
+- 4: `pytest tests -m "not integration"` → 547 passed, 1 skipped; live: "dock autohide", "telescope enable", "map attrs", "git signing" and "how to pin nixpkgs" find the right entry, "git" and "map" are unchanged, "xyzzy plugh" stays not found
 
 ## Review triage
 

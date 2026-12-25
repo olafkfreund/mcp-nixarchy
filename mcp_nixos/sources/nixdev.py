@@ -15,6 +15,9 @@ _NIXDEV_MAX_MD_BYTES = 200 * 1024
 # prefix matches are noise rather than stems.
 _MIN_STEM_LEN = 3
 
+# Words that say nothing about the page someone is looking for.
+_FILLER_WORDS = frozenset("a an and are can do does for how i in is it my of on or the to what when with".split())
+
 
 def _search_nixdev(query: str, limit: int) -> str:
     """Search nix.dev documentation via cached Sphinx index."""
@@ -27,7 +30,8 @@ def _search_nixdev(query: str, limit: int) -> str:
         titleterms = index.get("titleterms", {})
 
         query_lower = query.lower()
-        query_terms = query_lower.split()
+        all_terms = query_lower.split()
+        query_terms = [term for term in all_terms if term not in _FILLER_WORDS] or all_terms
 
         # Score documents by term matches. Sphinx stores Porter-stemmed terms
         # ("derivation" -> "deriv", "getting" -> "get", "tutorial" -> "tutori"),
@@ -56,7 +60,7 @@ def _search_nixdev(query: str, limit: int) -> str:
                 matched = {stem for stem in stems if stem in stem_index}
                 for stem in matched:
                     add(stem_index[stem], exact_weight)
-                if not partial_weight:
+                if not partial_weight or len(term) < _MIN_STEM_LEN:
                     continue
                 # Legacy partial matches (query word inside a longer index term)
                 # still need one pass over the body index.

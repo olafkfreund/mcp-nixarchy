@@ -29,7 +29,9 @@ def _search_nixvim(query: str, limit: int) -> str:
                     if "&" in raw_str:
                         raw_str = html.unescape(raw_str)
                     raw_cf = raw_str.casefold()
-                    if query_cf in raw_cf or (len(query_words) > 1 and all(w in raw_cf for w in query_words)):
+                    if query_cf in raw_cf or (
+                        len(query_words) > 1 and all(w in raw_cf or w in name.casefold() for w in query_words)
+                    ):
                         stripped_desc = strip_html(raw_desc)
                         score = score_option_match(name, stripped_desc, query)
             if score:
