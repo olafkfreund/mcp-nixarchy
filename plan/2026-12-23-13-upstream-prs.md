@@ -266,7 +266,7 @@ States: not started, ready for owner, opened (link), accepted, rejected
 - PR 3: not started
 - PR 4: not started
 - PR 5: not started
-- PR 6: opened (https://github.com/utensils/mcp-nixos/pull/238, commits 151c7c9 and 66b203c on ec266c0)
+- PR 6: opened (https://github.com/utensils/mcp-nixos/pull/238, commits 151c7c9, 66b203c and 7ebf02e on ec266c0)
 - PR 7: not started
 - PR 8: not started
 
@@ -288,7 +288,8 @@ One `- <n>:` line per step (command → result, with the branch commit), a
 - 6: on 66b203c `pytest tests/ -m "not integration"` → 488 passed, 1 skipped; `pytest tests/ -m integration` → 78 passed; ruff check and mypy → exit 0
 - 6 owner: "yes to all approved" on the diff and PR text, to post once #237 is merged, 2026-12-24
 - 6 owner: "do what is recommended and finish this.approved" on the fix diff, the new PR text and the reply to Copilot, 2026-12-25
-- 6: on 7ebf02e (local, not pushed; Copilot asked to read the failed response in parts) peak memory with a 20 MB error body 25.5 MB → 0.4 MB; `pytest tests/ -m "not integration"` → 488 passed, 1 skipped; `pytest tests/ -m integration` → 78 passed; ruff check and mypy → exit 0
+- 6: on 7ebf02e (Copilot asked to read the failed response in parts) peak memory with a 20 MB error body 25.5 MB → 0.4 MB; `pytest tests/ -m "not integration"` → 488 passed, 1 skipped; `pytest tests/ -m integration` → 78 passed; ruff check and mypy → exit 0
+- 6 owner: "yes approved and continue" on the 7ebf02e diff and the second reply to Copilot, 2026-12-25
 
 ## Review triage
 
