@@ -81,6 +81,9 @@ CACHE_NIXOS_ORG = "https://cache.nixos.org"
 # Flake inputs constants
 # Maximum file size for reading (1MB)
 MAX_FILE_SIZE = 1024 * 1024
+# Most text one store read returns, and most entries one store listing looks at
+MAX_STORE_OUTPUT = 256 * 1024
+MAX_STORE_ENTRIES = 10_000
 # Default and maximum line limits
 DEFAULT_LINE_LIMIT = 500
 MAX_LINE_LIMIT = 2000

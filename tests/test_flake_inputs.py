@@ -14,16 +14,17 @@ from mcp_nixos.server import (
     _flatten_inputs,
     _format_size,
     _get_flake_inputs,
-    _is_binary_file,
     _run_nix_command,
-    _validate_store_path,
     nix,
 )
+from mcp_nixos.sources.flake_inputs import _inside_input
 
 # Get underlying function from MCP tool wrapper.
 # FastMCP 2.x wrapped @mcp.tool() functions as FunctionTool (with .fn); FastMCP 3.x
 # and later return the plain async function. Support both.
 nix_fn = getattr(nix, "fn", nix)
+
+HASH = "0123456789abcdfghijklmnpqrsvwxyz"
 
 
 @pytest.mark.unit
@@ -131,50 +132,21 @@ class TestFlattenInputs:
 
 
 @pytest.mark.unit
-class TestValidateStorePath:
-    """Test _validate_store_path helper."""
+class TestInsideInput:
+    """`input:path` cannot leave the input it names."""
 
-    def test_valid_store_path(self):
-        # These tests require /nix/store to exist, skip if not
-        if not os.path.isdir("/nix/store"):
-            pytest.skip("/nix/store not available")
-        # Find an actual store path
-        store_entries = os.listdir("/nix/store")
-        if store_entries:
-            path = f"/nix/store/{store_entries[0]}"
-            assert _validate_store_path(path) is True
+    INPUT = f"/nix/store/{HASH}-source"
 
-    def test_invalid_path_outside_store(self):
-        assert _validate_store_path("/tmp/foo") is False
-        assert _validate_store_path("/home/user/.config") is False
-        assert _validate_store_path("/etc/passwd") is False
+    def test_paths_in_the_input(self):
+        assert _inside_input(self.INPUT, "") == self.INPUT
+        assert _inside_input(self.INPUT, "lib/../flake.nix") == f"{self.INPUT}/flake.nix"
 
-    def test_path_traversal_attempt(self):
-        # Even if it starts with /nix/store, path traversal should be caught
-        assert _validate_store_path("/nix/store/../etc/passwd") is False
+    @pytest.mark.parametrize("subpath", ["..", f"../{HASH}-other/f", f"../{HASH}-source2", "../../../etc/passwd"])
+    def test_paths_outside_the_input(self, subpath):
+        assert _inside_input(self.INPUT, subpath) is None
 
-
-@pytest.mark.unit
-class TestIsBinaryFile:
-    """Test _is_binary_file helper."""
-
-    def test_text_file(self):
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
-            f.write("Hello, this is a text file.\n")
-            f.flush()
-            assert _is_binary_file(f.name) is False
-            os.unlink(f.name)
-
-    def test_binary_file(self):
-        with tempfile.NamedTemporaryFile(mode="wb", suffix=".bin", delete=False) as f:
-            f.write(b"\x00\x01\x02\x03binary\x00content")
-            f.flush()
-            assert _is_binary_file(f.name) is True
-            os.unlink(f.name)
-
-    def test_nonexistent_file(self):
-        # Should return True (assume binary) for files we can't read
-        assert _is_binary_file("/nonexistent/file/path") is True
+    def test_an_input_outside_the_store(self):
+        assert _inside_input("/etc", "passwd") is None
 
 
 @pytest.mark.unit
@@ -328,7 +300,7 @@ class TestFlakeInputsLs:
         with (
             patch("mcp_nixos.server._check_nix_available", return_value=True),
             patch("mcp_nixos.server._get_flake_inputs", return_value=(True, mock_data, "")),
-            patch("mcp_nixos.sources.flake_inputs._validate_store_path", return_value=True),
+            patch("mcp_nixos.sources.flake_inputs._resolve_store_path", side_effect=str),
         ):
             result = await _flake_inputs_ls(".", "nixpkgs", 5)
         assert "showing 5 of 30" in result
@@ -342,7 +314,7 @@ class TestFlakeInputsLs:
         with (
             patch("mcp_nixos.server._check_nix_available", return_value=True),
             patch("mcp_nixos.server._get_flake_inputs", return_value=(True, mock_data, "")),
-            patch("mcp_nixos.sources.flake_inputs._validate_store_path", return_value=True),
+            patch("mcp_nixos.sources.flake_inputs._resolve_store_path", side_effect=str),
         ):
             default = await nix_fn(action="flake-inputs", type="ls", query="nixpkgs")
             full = await nix_fn(action="flake-inputs", type="ls", query="nixpkgs", limit=2000)

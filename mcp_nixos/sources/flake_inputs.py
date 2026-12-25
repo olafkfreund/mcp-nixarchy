@@ -4,18 +4,11 @@ import asyncio
 import json
 import os
 import shutil
-import stat
 from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Any
 
-from ..config import MAX_FILE_SIZE
-from ..utils import (
-    _format_size,
-    _is_binary_file,
-    _read_file_with_limit,
-    _validate_store_path,
-    error,
-)
+from ..utils import _resolve_store_path, error
+from .store import _list_directory, _read_text
 
 if TYPE_CHECKING:
     pass  # Used to avoid circular imports at runtime
@@ -131,6 +124,15 @@ def _flatten_inputs(data: dict[str, Any], prefix: str = "") -> dict[str, str]:
     return result
 
 
+def _inside_input(input_path: str, subpath: str) -> str | None:
+    """Resolve a path in an input once; return it only if it stays inside that input."""
+    root = _resolve_store_path(input_path)
+    resolved = _resolve_store_path(os.path.join(input_path, subpath)) if subpath else root
+    if root is None or resolved is None:
+        return None
+    return resolved if resolved == root or resolved.startswith(root + os.sep) else None
+
+
 # =============================================================================
 # Flake inputs main implementation functions
 # =============================================================================
@@ -196,61 +198,11 @@ async def _flake_inputs_ls(flake_dir: str, query: str, limit: int) -> str:
         more = f" ... and {len(inputs) - 10} more" if len(inputs) > 10 else ""
         return error(f"Input '{input_name}' not found. Available: {available}{more}", "NOT_FOUND")
 
-    store_path = inputs[input_name]
-    target_path = os.path.join(store_path, subpath) if subpath else store_path
-
-    # Security: validate path stays within /nix/store/
-    if not _validate_store_path(target_path):
-        return error("Invalid path: must stay within /nix/store/", "SECURITY_ERROR")
-
-    if not os.path.exists(target_path):
-        return error(f"Path not found: {subpath or '/'} in {input_name}", "NOT_FOUND")
-
-    if not os.path.isdir(target_path):
-        return error(f"Not a directory: {subpath or '/'} in {input_name}", "NOT_DIRECTORY")
-
-    try:
-        entries = os.listdir(target_path)
-    except PermissionError:
-        return error(f"Permission denied: {subpath or '/'}", "PERMISSION_ERROR")
-    except OSError as e:
-        return error(f"Cannot list directory: {e}", "OS_ERROR")
-
-    if not entries:
-        return f"Directory '{subpath or '/'}' in {input_name} is empty."
-
-    # Sort and categorize entries
-    dirs: list[str] = []
-    files: list[tuple[str, int | None]] = []
-
-    for entry in sorted(entries):
-        entry_path = os.path.join(target_path, entry)
-        try:
-            st = os.stat(entry_path)
-            if stat.S_ISDIR(st.st_mode):
-                dirs.append(entry)
-            else:
-                files.append((entry, st.st_size))
-        except OSError:
-            files.append((entry, None))
-
-    display_path = f"{input_name}:{subpath}" if subpath else input_name
-    shown_dirs = dirs[:limit]
-    shown_files = files[: max(0, limit - len(shown_dirs))]
-    shown_total = len(shown_dirs) + len(shown_files)
-    header = f"Contents of {display_path} ({len(dirs)} dirs, {len(files)} files):"
-    if shown_total < len(dirs) + len(files):
-        header += f" showing {shown_total} of {len(dirs) + len(files)}"
-    lines = [header, ""]
-
-    for name in shown_dirs:
-        lines.append(f"  {name}/")
-
-    for name, size in shown_files:
-        size_str = f" ({_format_size(size)})" if size is not None else ""
-        lines.append(f"  {name}{size_str}")
-
-    return "\n".join(lines)
+    path = await asyncio.to_thread(_inside_input, inputs[input_name], subpath)
+    if path is None:
+        return error(f"Invalid path: must stay within {input_name}", "SECURITY_ERROR")
+    label = f"{input_name}:{subpath}" if subpath else input_name
+    return await asyncio.to_thread(_list_directory, path, label, limit)
 
 
 async def _flake_inputs_read(flake_dir: str, query: str, limit: int) -> str:
@@ -285,46 +237,7 @@ async def _flake_inputs_read(flake_dir: str, query: str, limit: int) -> str:
         more = f" ... and {len(inputs) - 10} more" if len(inputs) > 10 else ""
         return error(f"Input '{input_name}' not found. Available: {available}{more}", "NOT_FOUND")
 
-    store_path = inputs[input_name]
-    target_path = os.path.join(store_path, file_path)
-
-    # Security: validate path stays within /nix/store/
-    if not _validate_store_path(target_path):
-        return error("Invalid path: must stay within /nix/store/", "SECURITY_ERROR")
-
-    if not os.path.exists(target_path):
-        return error(f"File not found: {file_path} in {input_name}", "NOT_FOUND")
-
-    if os.path.isdir(target_path):
-        return error(f"'{file_path}' is a directory. Use type='ls' to list contents.", "IS_DIRECTORY")
-
-    # Check file size
-    try:
-        file_size = os.path.getsize(target_path)
-    except OSError as e:
-        return error(f"Cannot access file: {e}", "OS_ERROR")
-
-    if file_size > MAX_FILE_SIZE:
-        return error(f"File too large: {_format_size(file_size)} (max {_format_size(MAX_FILE_SIZE)})", "FILE_TOO_LARGE")
-
-    # Check for binary content (in thread pool to avoid blocking)
-    is_binary = await asyncio.to_thread(_is_binary_file, target_path)
-    if is_binary:
-        return error(f"Binary file detected: {file_path} ({_format_size(file_size)})", "BINARY_FILE")
-
-    # Read file with line limit (in thread pool to avoid blocking)
-    try:
-        lines, total_lines = await asyncio.to_thread(_read_file_with_limit, target_path, limit)
-
-        header = [f"File: {input_name}:{file_path}", f"Size: {_format_size(file_size)}", ""]
-
-        if total_lines > limit:
-            header.append(f"(Showing {limit} of {total_lines} lines)")
-            header.append("")
-
-        return "\n".join(header + lines)
-
-    except PermissionError:
-        return error(f"Permission denied: {file_path}", "PERMISSION_ERROR")
-    except OSError as e:
-        return error(f"Cannot read file: {e}", "OS_ERROR")
+    path = await asyncio.to_thread(_inside_input, inputs[input_name], file_path)
+    if path is None:
+        return error(f"Invalid path: must stay within {input_name}", "SECURITY_ERROR")
+    return await asyncio.to_thread(_read_text, path, f"{input_name}:{file_path}", limit)

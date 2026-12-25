@@ -10,6 +10,8 @@ from mcp_nixos.server import (
     _store_read,
     nix,
 )
+from mcp_nixos.sources.store import _list_directory, _read_text
+from mcp_nixos.utils import _resolve_store_path
 
 # Get underlying function from MCP tool wrapper (see tests/test_flake_inputs.py).
 nix_fn = getattr(nix, "fn", nix)
@@ -202,7 +204,7 @@ class TestStoreLsMissing:
         if not os.path.isdir("/nix/store"):
             pytest.skip("/nix/store not available")
 
-        bogus = "/nix/store/0000000000000000000000000000000000000000-does-not-exist"
+        bogus = "/nix/store/00000000000000000000000000000000-does-not-exist"
         result = await _store_ls(bogus, 500)
         assert "Error" in result
         assert "NOT_FOUND" in result
@@ -244,7 +246,7 @@ class TestStoreReadNotFound:
         if not os.path.isdir("/nix/store"):
             pytest.skip("/nix/store not available")
 
-        bogus = "/nix/store/0000000000000000000000000000000000000000-nope/bin/nope"
+        bogus = "/nix/store/00000000000000000000000000000000-nope/bin/nope"
         result = await _store_read(bogus, 20)
         assert "Error" in result
         assert "NOT_FOUND" in result
@@ -288,7 +290,7 @@ class TestStoreReadTextFile:
 
     @pytest.mark.asyncio
     async def test_read_truncates_with_limit(self):
-        # Use a tempfile mounted... no — _validate_store_path requires /nix/store/
+        # Use a tempfile mounted... no — _resolve_store_path requires /nix/store/
         # So instead find a real multi-line text file in /nix/store.
         """Read truncates with limit."""
         store_dir = _pick_real_store_dir()
@@ -359,7 +361,7 @@ class TestStoreRouting:
         result = await nix_fn(
             action="store",
             type="invalid",
-            query="/nix/store/0000000000000000000000000000000000000000-x",
+            query="/nix/store/00000000000000000000000000000000-x",
         )
         assert "Error" in result
         # Anchor on the specific wording so future error rewrites can't
@@ -389,7 +391,7 @@ class TestStoreRouting:
         result = await nix_fn(
             action="store",
             type="read",
-            query="/nix/store/0000000000000000000000000000000000000000-x/file",
+            query="/nix/store/00000000000000000000000000000000-x/file",
             limit=3000,
         )
         assert "Error" in result
@@ -424,12 +426,116 @@ class TestStorePlainText:
             assert not result.strip().startswith("<")
 
 
+HASH = "0123456789abcdfghijklmnpqrsvwxyz"
+
+
+@pytest.mark.unit
+class TestResolveStorePath:
+    """Only paths that end up inside a real store object are served."""
+
+    @pytest.mark.parametrize("path", [f"/nix/store/{HASH}-hello-1.0", f"/nix/store/{HASH}-hello-1.0/bin/hello"])
+    def test_store_objects(self, path):
+        assert _resolve_store_path(path) == path
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/etc/passwd",
+            "/nix/store",
+            "/nix/store/",
+            "/nix/store/.links",
+            "/nix/store/.links/abc",
+            "/nix/store/abc-short-hash",
+            f"/nix/store/{HASH}",
+            f"/nix/store/{HASH}-",
+            f"/nix/store/{HASH}-hello/../../../etc/passwd",
+            f"/nix/store/{HASH.replace('0', 'e')}-not-a-nix-hash",
+            f"/nix/store/{HASH}-nul\0byte",
+        ],
+    )
+    def test_everything_else(self, path):
+        assert _resolve_store_path(path) is None
+
+    def test_a_link_is_judged_by_where_it_points(self, tmp_path):
+        inside, outside = tmp_path / "inside", tmp_path / "outside"
+        inside.symlink_to(f"/nix/store/{HASH}-hello")
+        outside.symlink_to("/etc")
+        assert _resolve_store_path(str(inside)) == f"/nix/store/{HASH}-hello"
+        assert _resolve_store_path(str(outside)) is None
+
+    @pytest.mark.asyncio
+    async def test_other_folders_of_the_store_are_refused(self):
+        assert "INVALID_PATH" in await _store_ls("/nix/store/.links", 5)
+        assert "INVALID_PATH" in await _store_read("/nix/store/.links/abc", 5)
+
+    @pytest.mark.asyncio
+    async def test_the_resolved_path_is_the_one_opened(self, tmp_path):
+        """The path is not looked up a second time after the check."""
+        (tmp_path / "real").mkdir()
+        (tmp_path / "real" / "f").write_text("checked")
+        with patch("mcp_nixos.sources.store._resolve_store_path", return_value=str(tmp_path / "real")):
+            assert "  f (7 B)" in await _store_ls("/somewhere/else", 5)
+        with patch("mcp_nixos.sources.store._resolve_store_path", return_value=str(tmp_path / "real" / "f")):
+            assert "checked" in await _store_read("/somewhere/else", 5)
+
+
+@pytest.mark.unit
+class TestLimits:
+    def test_links_are_shown_and_not_followed(self, tmp_path):
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "file").write_text("x")
+        (tmp_path / "link").symlink_to("/etc")
+        (tmp_path / "long").symlink_to("x" * 300)
+        result = _list_directory(str(tmp_path), "label", 10)
+        assert result.startswith("Contents of label (1 dirs, 1 files, 2 links):")
+        assert "  sub/\n" in result
+        assert "  link -> /etc\n" in result
+        assert "  long -> " + "x" * 200 + "..." in result
+
+    def test_a_huge_folder_stops_at_the_entry_limit(self, tmp_path, monkeypatch):
+        for i in range(10_050):
+            (tmp_path / f"f{i}").touch()
+        looked_at = []
+        real = os.lstat
+        monkeypatch.setattr(os, "lstat", lambda path, **kw: looked_at.append(path) or real(path, **kw))
+        result = _list_directory(str(tmp_path), "label", 5)
+        assert "stopped after 10000 entries" in result
+        assert "showing 5 of 10000" in result
+        assert len(looked_at) == 5
+
+    def test_one_long_line_stops_at_the_byte_limit(self, tmp_path):
+        (tmp_path / "f").write_text("\u00e9" * (512 * 1024))
+        result = _read_text(str(tmp_path / "f"), "label", 2000)
+        assert "Stopped after 256.0 KB" in result
+        assert 255 * 1024 < len(result.encode()) < 257 * 1024
+        assert "\ufffd" not in result
+
+    def test_many_lines_stop_at_the_byte_limit(self, tmp_path):
+        (tmp_path / "f").write_text(("x" * 499 + "\n") * 1500)
+        result = _read_text(str(tmp_path / "f"), "label", 2000)
+        assert "Stopped after 256.0 KB" in result
+        assert len(result.encode()) < 257 * 1024
+
+    def test_a_file_over_the_size_limit_is_refused(self, tmp_path):
+        (tmp_path / "f").write_text("x" * (1024 * 1024 + 1))
+        assert "FILE_TOO_LARGE" in _read_text(str(tmp_path / "f"), "label", 5)
+
+    def test_only_regular_files_are_read(self, tmp_path):
+        os.mkfifo(tmp_path / "pipe")
+        assert "NOT_A_FILE" in _read_text(str(tmp_path / "pipe"), "label", 5)
+
+    def test_text_file(self, tmp_path):
+        (tmp_path / "f").write_bytes(b"one\r\ntwo\nthree")
+        assert _read_text(str(tmp_path / "f"), "label", 5) == "File: label\nSize: 14 B\n\none\ntwo\nthree"
+        assert "(Showing 2 of 3 lines)\n\none\ntwo" in _read_text(str(tmp_path / "f"), "label", 2)
+
+
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_a_long_store_listing_can_be_shown_in_full(tmp_path):
     for i in range(600):
         (tmp_path / f"f{i:03}").write_text("x")
-    with patch("mcp_nixos.sources.store._validate_store_path", return_value=True):
+    with patch("mcp_nixos.sources.store._resolve_store_path", side_effect=str):
         default = await nix_fn(action="store", type="ls", query=str(tmp_path))
         full = await nix_fn(action="store", type="ls", query=str(tmp_path), limit=2000)
     assert "showing 500 of 600" in default
