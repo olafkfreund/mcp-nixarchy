@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.0.2](https://github.com/olafkfreund/mcp-nixarchy/compare/v4.0.1...v4.0.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* answer partial versions and skip pre-releases ([#24](https://github.com/olafkfreund/mcp-nixarchy/issues/24)) ([#31](https://github.com/olafkfreund/mcp-nixarchy/issues/31)) ([135ea8d](https://github.com/olafkfreund/mcp-nixarchy/commit/135ea8dce57738ae4526c5016e81fde5c776e742))
+* find options, functions and guides by several words ([#24](https://github.com/olafkfreund/mcp-nixarchy/issues/24)) ([#30](https://github.com/olafkfreund/mcp-nixarchy/issues/30)) ([8069687](https://github.com/olafkfreund/mcp-nixarchy/commit/80696879d863cc6d0ee3fe95309646cf77062761))
+* lead a missed NixOS lookup to the right name ([#24](https://github.com/olafkfreund/mcp-nixarchy/issues/24)) ([#32](https://github.com/olafkfreund/mcp-nixarchy/issues/32)) ([9911fe6](https://github.com/olafkfreund/mcp-nixarchy/commit/9911fe66d457ce48bf393670e00be9cb4500cf8b))
+* readable nixarchy sources in answers and skills ([#24](https://github.com/olafkfreund/mcp-nixarchy/issues/24)) ([#28](https://github.com/olafkfreund/mcp-nixarchy/issues/28)) ([ea83ae4](https://github.com/olafkfreund/mcp-nixarchy/commit/ea83ae47d08c638cb579c8cbe4a4136308b19992))
+* stop after one attempt when a server error stalls ([#24](https://github.com/olafkfreund/mcp-nixarchy/issues/24)) ([#25](https://github.com/olafkfreund/mcp-nixarchy/issues/25)) ([1bd3f9c](https://github.com/olafkfreund/mcp-nixarchy/commit/1bd3f9c42b3f5afd398f126d2067ad066d7db4f6))
+
 ## [4.0.1](https://github.com/olafkfreund/mcp-nixarchy/compare/v4.0.0...v4.0.1) (2026-12-24)
 
 
