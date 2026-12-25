@@ -1,6 +1,7 @@
 """NixHub API source (binary cache, package metadata)."""
 
 import asyncio
+import re
 from datetime import datetime
 from typing import Any
 
@@ -282,6 +283,19 @@ def _fetch_nixhub_resolve_sync(name: str, version: str) -> dict[str, Any] | None
         return None
 
 
+# "3.15.0rc2", "3.15.0a7", "2.0.0-beta.3"; not "3.3a", "8u432-b06" or a date.
+_PRERELEASE_RE = re.compile(r"(^[\d.]+[ab]|[\d._-](rc|alpha|beta|pre|dev)[.-]?)\d+$", re.IGNORECASE)
+
+
+def _is_prerelease(version: str) -> bool:
+    return _PRERELEASE_RE.search(version) is not None
+
+
+def _newest_release(releases: list[dict[str, Any]]) -> dict[str, Any]:
+    """The newest release that is not a pre-release, or the newest one when all are."""
+    return next((r for r in releases if not _is_prerelease(str(r.get("version", "")))), releases[0])
+
+
 async def _info_nixhub(name: str) -> str:
     """Get detailed package info from NixHub.
 
@@ -296,8 +310,8 @@ async def _info_nixhub(name: str) -> str:
         if not pkg_array or not isinstance(pkg_array, list):
             return error(f"Package '{name}' not found", "NOT_FOUND")
 
-        # First element is the latest version
-        pkg_data: dict[str, Any] = pkg_array[0]
+        # Newest first
+        pkg_data = _newest_release(pkg_array)
 
         # Get flake reference and store paths from v2/resolve
         # v2/resolve requires version parameter and returns systems as a dict
@@ -321,8 +335,9 @@ async def _info_nixhub(name: str) -> str:
                             if ref.get("type") == "github":
                                 owner = ref.get("owner", "")
                                 repo = ref.get("repo", "")
-                                rev = ref.get("rev", "")[:8] if ref.get("rev") else ""
-                                if owner and repo:
+                                rev = ref.get("rev", "")
+                                # Without the full commit the reference would point at a moving branch.
+                                if owner and repo and rev:
                                     flake_ref = f"github:{owner}/{repo}/{rev}#{attr_path}"
                     # Get store path from outputs
                     outputs = sys_info.get("outputs", [])
@@ -338,6 +353,8 @@ async def _info_nixhub(name: str) -> str:
 
         if version:
             results.append(f"Version: {version}")
+        if pkg_data is not pkg_array[0]:
+            results.append(f"Newest pre-release: {pkg_array[0].get('version', '')}")
 
         summary = pkg_data.get("summary", "")
         if summary:

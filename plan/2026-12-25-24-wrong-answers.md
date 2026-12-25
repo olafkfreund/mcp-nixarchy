@@ -189,6 +189,8 @@ None yet.
 - 3: `pytest tests -m "not integration"` → 542 passed, 1 skipped; live `info programs.nixarchy.enable` ends with a GitHub link
 - 4 red: `pytest tests/test_search_query.py tests/test_html_sources.py -k "several or Several"` on the old code → 5 failed
 - 4: `pytest tests -m "not integration"` → 547 passed, 1 skipped; live: "dock autohide", "telescope enable", "map attrs", "git signing" and "how to pin nixpkgs" find the right entry, "git" and "map" are unchanged, "xyzzy plugh" stays not found
+- 5 red: `pytest tests/test_tools.py -k "partial_version or list_is_cut or stable_release or is_prerelease"` on the old code → 14 failed
+- 5: `pytest tests -m "not integration"` → 561 passed, 1 skipped; live: python 3.11 → 3.11.17, nodejs 20 → 20.20.2, NixHub python → 3.14.4 with "Newest pre-release: 3.15.0rc2"
 
 ## Review triage
 

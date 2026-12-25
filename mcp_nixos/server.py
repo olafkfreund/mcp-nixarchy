@@ -141,6 +141,7 @@ from .sources import (
     get_channel_suggestions,
     get_channels,
 )
+from .sources.nixhub import _newest_release
 from .utils import (
     NarInfo,
     _format_release,
@@ -594,6 +595,7 @@ async def nix_versions(
         releases: list[dict[str, Any]] = data
 
         # If specific version requested, find it
+        version = version.strip()
         if version:
             for release in releases:
                 if release.get("version") == version:
@@ -601,13 +603,23 @@ async def nix_versions(
                     # lookup also reports Updated, Platforms and Attribute.
                     return "\n".join([f"Found {package} version {version}\n", *_format_release(release, package)])
 
+            # "3.11" means the newest 3.11.x
+            matching = [r for r in releases if str(r.get("version", "")).startswith(version + ".")]
+            if matching:
+                release = _newest_release(matching)
+                newest = f"No exact version {version} for {package}; newest match is {release['version']}\n"
+                return "\n".join([newest, *_format_release(release, package)])
+
             # Version not found
             versions_list: list[str] = [str(r.get("version", "")) for r in releases[:limit]]
-            return f"Version {version} not found for {package}\nAvailable: {', '.join(versions_list)}"
+            return (
+                f"Version {version} not found for {package}\n"
+                f"Newest {len(versions_list)} of {len(releases)} versions: {', '.join(versions_list)}"
+            )
 
         # Build package header with rich metadata from first (latest) release
         results: list[str] = [f"Package: {package}"]
-        latest = releases[0]
+        latest = _newest_release(releases)
 
         # Add package-level metadata from latest release
         license_info: str = latest.get("license", "")

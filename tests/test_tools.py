@@ -868,6 +868,50 @@ class TestNixVersionsAPI:
         assert "Nixpkgs commit: " + "a" * 40 in result
         assert "Attribute: python312" in result
 
+    @staticmethod
+    def _releases(*versions):
+        return Mock(
+            status_code=200,
+            json=Mock(return_value=[{"name": "python", "version": v, "systems": {}} for v in versions]),
+        )
+
+    @patch("mcp_nixos.sources.nixhub.HTTP.get")
+    @pytest.mark.asyncio
+    async def test_partial_version_finds_the_newest_match(self, mock_get):
+        mock_get.return_value = self._releases("3.15.0rc1", "3.110.1", "3.11.9", "3.11.8")
+        result = await nix_versions_fn(package="python", version=" 3.11 ")
+        assert "No exact version 3.11 for python; newest match is 3.11.9" in result
+        assert "3.110.1" not in result
+
+    @patch("mcp_nixos.sources.nixhub.HTTP.get")
+    @pytest.mark.asyncio
+    async def test_partial_version_prefers_a_stable_release(self, mock_get):
+        mock_get.return_value = self._releases("3.15.0rc2", "3.14.4", "3.14.3")
+        assert "newest match is 3.14.4" in await nix_versions_fn(package="python", version="3")
+
+    @patch("mcp_nixos.sources.nixhub.HTTP.get")
+    @pytest.mark.asyncio
+    async def test_header_describes_the_stable_release(self, mock_get):
+        response = self._releases("3.15.0rc2", "3.14.4")
+        response.json.return_value[0]["license"] = "from-the-pre-release"
+        response.json.return_value[1]["license"] = "from-the-stable-release"
+        mock_get.return_value = response
+        result = await nix_versions_fn(package="python")
+        assert "License: from-the-stable-release" in result
+        assert "from-the-pre-release" not in result
+
+    def test_newest_release_when_all_are_pre_releases(self):
+        from mcp_nixos.sources.nixhub import _newest_release
+
+        assert _newest_release([{"version": "2.0rc2"}, {"version": "2.0rc1"}]) == {"version": "2.0rc2"}
+
+    @patch("mcp_nixos.sources.nixhub.HTTP.get")
+    @pytest.mark.asyncio
+    async def test_missing_version_says_the_list_is_cut(self, mock_get):
+        mock_get.return_value = self._releases("3.13.1", "3.13.0", "3.12.0")
+        result = await nix_versions_fn(package="python", version="2.7", limit=2)
+        assert result == "Version 2.7 not found for python\nNewest 2 of 3 versions: 3.13.1, 3.13.0"
+
     @patch("mcp_nixos.sources.nixhub.HTTP.get")
     @pytest.mark.asyncio
     async def test_version_not_found(self, mock_get):
@@ -1961,6 +2005,57 @@ class TestNixHubInternalFunctions:
         assert "Homepage: https://github.com/BurntSushi/ripgrep" in result
         assert "Programs: rg" in result
         assert "Flake Reference:" in result
+
+    @patch("mcp_nixos.sources.nixhub.HTTP.get")
+    @pytest.mark.asyncio
+    async def test_info_nixhub_prefers_a_stable_release(self, mock_get):
+        from mcp_nixos.server import _info_nixhub
+
+        rev = "a" * 40
+
+        def fake_get(url, params, **_kwargs):
+            if url.endswith("/v1/pkg"):
+                versions = ["3.15.0rc2", "3.14.4"]
+                return Mock(
+                    status_code=200, json=Mock(return_value=[{"name": "python", "version": v} for v in versions])
+                )
+            assert params["version"] == "3.14.4"
+            ref = {"type": "github", "owner": "NixOS", "repo": "nixpkgs", "rev": rev}
+            systems = {"x86_64-linux": {"flake_installable": {"ref": ref, "attr_path": "python314"}}}
+            return Mock(status_code=200, json=Mock(return_value={"systems": systems}))
+
+        mock_get.side_effect = fake_get
+        result = await _info_nixhub("python")
+        assert "Version: 3.14.4\n" in result
+        assert "Newest pre-release: 3.15.0rc2" in result
+        assert f"github:NixOS/nixpkgs/{rev}#python314" in result
+
+        rev = ""
+        assert "github:NixOS" not in await _info_nixhub("python")
+
+    @pytest.mark.parametrize(
+        ("version", "expected"),
+        [
+            ("3.15.0rc2", True),
+            ("3.15.0a7", True),
+            ("2.0.0-beta.3", True),
+            ("1.0-dev1", True),
+            ("1.0.0-RC1", True),
+            ("1.0.0-9b12", False),
+            ("0.1.0-g1234a5", False),
+            ("3.14.4", False),
+            ("1.0b", False),
+            ("3.3a", False),
+            ("8u432-b06", False),
+            ("0-unstable-2025-01-01", False),
+            ("2024-01-01", False),
+            ("", False),
+        ],
+    )
+    def test_is_prerelease(self, version, expected):
+        from mcp_nixos.sources.nixhub import _is_prerelease
+
+        assert _is_prerelease(version) is expected
 
     @patch("mcp_nixos.sources.nixhub.HTTP.get")
     @pytest.mark.asyncio
