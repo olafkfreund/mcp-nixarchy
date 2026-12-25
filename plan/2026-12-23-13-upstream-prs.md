@@ -250,6 +250,9 @@ can only be undone by a new upstream PR, which also needs a yes.
   of the same lines and will be cut after PR 6 is settled.
 - PR 6 has one test more than planned: when every attempt fails, callers still
   get the last response.
+- PR 6 uses a small `Retry` subclass. Copilot's review of #238 showed that
+  urllib3 drops a read timeout in the body of a 502, 503 or 504 and retries.
+  Two tests more: a stalled error is not retried, a cut-off one still is.
 
 ## Evidence
 
@@ -281,6 +284,8 @@ One `- <n>:` line per step (command → result, with the branch commit), a
 - 6: `git grep -nE 'requests\.(get|post|head)\b' -- mcp_nixos tests` → no match
 - 6: rebased on ec266c0 after #237 merged; only the import lines conflicted, and the added and removed lines equal the approved diff
 - 6: `pytest tests/ -m "not integration"` on 151c7c9 → 486 passed, 1 skipped; `pytest tests/ -m integration` → 78 passed; ruff check and mypy → exit 0; ruff format flags only `website/usage.md`, which the PR does not touch
+- 6 red: `pytest tests/test_main.py -k http_session` on 151c7c9 with the stalled-error test → 1 failed, 5 passed
+- 6: on 66b203c (local, not pushed) `pytest tests/ -m "not integration"` → 488 passed, 1 skipped; `pytest tests/ -m integration` → 78 passed; ruff check and mypy → exit 0
 - 6 owner: "yes to all approved" on the diff and PR text, to post once #237 is merged, 2026-12-24
 
 ## Review triage
@@ -290,3 +295,4 @@ One `- <n>:` line per step (command → result, with the branch commit), a
 `codex (diff)` gets one round per PR.
 - codex-diff r1: not obtained for PR 1 (quota_exhausted, agent-mcp run 5a9159d6-b5e0-4fa3-9919-8e1581979482)
 - codex-diff r2: not obtained for PR 6 (quota_exhausted, agent-mcp run dee51ea9-34a3-457a-90f6-40940e98f47a)
+- codex-diff r3: not obtained for PR 6 (quota_exhausted, agent-mcp run 86e93262-4587-42b1-b86a-25e5f6676892)
