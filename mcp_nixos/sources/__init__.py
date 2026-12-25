@@ -26,8 +26,6 @@ from .flake_inputs import (
     _flake_inputs_list,
     _flake_inputs_ls,
     _flake_inputs_read,
-    _flatten_inputs,
-    _get_flake_inputs,
     _run_nix_command,
 )
 
@@ -197,8 +195,6 @@ __all__ = [
     # Flake inputs
     "_check_nix_available",
     "_run_nix_command",
-    "_get_flake_inputs",
-    "_flatten_inputs",
     "_flake_inputs_list",
     "_flake_inputs_ls",
     "_flake_inputs_read",

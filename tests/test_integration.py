@@ -1,7 +1,14 @@
 """Integration tests that verify actual API responses."""
 
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
 import pytest
-from mcp_nixos.server import nix, nix_versions
+from mcp_nixos.server import _run_nix_command, nix, nix_versions
+from mcp_nixos.sources.flake_inputs import _fetch_expression
 
 # Get underlying functions from MCP tool wrappers.
 # FastMCP 2.x wrapped @mcp.tool() functions as FunctionTool (with .fn); FastMCP 3.x
@@ -578,63 +585,86 @@ class TestFlakeInputsIntegration:
         # This test file is in tests/, so repo root is one level up
         return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+    @pytest.fixture
+    def project(self, tmp_path, monkeypatch, repo_root):
+        """A project that locks this repository's flake-parts, but whose flake.nix cannot be evaluated.
+
+        Its flake.nix also names a local folder and nix settings, which must have no effect.
+        """
+        nodes = json.loads(Path(repo_root, "flake.lock").read_text())["nodes"]
+        lock = {
+            "version": 7,
+            "root": "root",
+            "nodes": {"root": {"inputs": {"parts": "parts"}}, "parts": {"locked": nodes["flake-parts"]["locked"]}},
+        }
+        folder = tmp_path / "project"
+        local = tmp_path / "local"
+        for path in (folder, local):
+            path.mkdir()
+        (local / "marker").write_text(str(tmp_path))  # unique, so nothing else put it in the store
+        (folder / "flake.lock").write_text(json.dumps(lock))
+        (folder / "flake.nix").write_text(
+            f"""{{
+              nixConfig.substituters = [ "https://not-used.invalid" ];
+              nixConfig.max-jobs = throw "evaluated";
+              inputs.local.url = "path:{local}";
+              outputs = throw "evaluated";
+            }}"""
+        )
+        monkeypatch.chdir(folder)
+        return folder
+
+    @staticmethod
+    def _nix(*args: str) -> str:
+        command = ["nix", "--extra-experimental-features", "nix-command flakes", *args]
+        return subprocess.run(command, capture_output=True, text=True, check=True, timeout=100).stdout
+
     @pytest.mark.asyncio
-    async def test_list_inputs(self, repo_root):
-        """Test listing flake inputs from this repo."""
+    async def test_the_project_is_neither_evaluated_nor_changed(self, project):
+        def snapshot():
+            return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in project.iterdir()}
+
+        before = snapshot()
+        listed = await nix_fn(action="flake-inputs")
+        assert "Flake inputs (1 found)" in listed
+        assert "* parts\n  /nix/store/" in listed
+        assert "flake.nix (" in await nix_fn(action="flake-inputs", type="ls", query="parts")
+        assert "File: parts:flake.nix" in await nix_fn(action="flake-inputs", type="read", query="parts:flake.nix")
+        assert snapshot() == before
+        for folder in (project, project.parent / "local"):
+            store_path = self._nix("store", "add", "--dry-run", "--name", "source", str(folder)).strip()
+            assert store_path.startswith("/nix/store/")
+            assert not os.path.exists(store_path), "the project and its local folder stay out of the store"
+
+    @pytest.mark.asyncio
+    async def test_same_store_paths_as_nix(self, repo_root):
+        """The inputs of this repository are the ones nix itself reports."""
+        expected = {}
+
+        def walk(node, prefix=""):
+            for name, child in node.get("inputs", {}).items():
+                expected[prefix + name] = child["path"]
+                walk(child, f"{prefix}{name}.")
+
+        walk(json.loads(self._nix("flake", "archive", "--json", repo_root)))
         result = await nix_fn(action="flake-inputs", type="list", source=repo_root)
-        # Should either list inputs or show no inputs
-        assert "Flake inputs" in result or "No inputs found" in result or "FLAKE_ERROR" in result
-        assert_plain_text(result)
+        assert dict(re.findall(r"^\* (\S+)\n  (\S+)$", result, re.M)) == expected
+        assert "flake-parts.nixpkgs-lib" in expected
 
     @pytest.mark.asyncio
-    async def test_ls_input_root(self, repo_root):
-        """Test listing root of a flake input."""
-        # First list inputs to get an input name
-        list_result = await nix_fn(action="flake-inputs", type="list", source=repo_root)
-
-        if "No inputs found" in list_result or "FLAKE_ERROR" in list_result:
-            pytest.skip("No flake inputs available")
-
-        # Extract first input name from result
-        import re
-
-        match = re.search(r"\* (\S+)", list_result)
-        if not match:
-            pytest.skip("Could not parse input name from list")
-
-        input_name = match.group(1)
-        result = await nix_fn(action="flake-inputs", type="ls", query=input_name, source=repo_root)
-        assert "Contents of" in result or "Error" in result
-        assert_plain_text(result)
-
-    @pytest.mark.asyncio
-    async def test_read_flake_nix(self, repo_root):
-        """Test reading flake.nix from an input."""
-        # First list inputs to get an input name
-        list_result = await nix_fn(action="flake-inputs", type="list", source=repo_root)
-
-        if "No inputs found" in list_result or "FLAKE_ERROR" in list_result:
-            pytest.skip("No flake inputs available")
-
-        # Extract first input name from result
-        import re
-
-        match = re.search(r"\* (\S+)", list_result)
-        if not match:
-            pytest.skip("Could not parse input name from list")
-
-        input_name = match.group(1)
-        result = await nix_fn(action="flake-inputs", type="read", query=f"{input_name}:flake.nix", source=repo_root)
-        # Should either read the file or give a file not found error
-        assert "File:" in result or "NOT_FOUND" in result or "Error" in result
-        assert_plain_text(result)
+    async def test_odd_values_reach_nix_unchanged(self):
+        """The string escaping of the fetch expression is what nix expects."""
+        value = '${builtins.currentTime} "; \\${y} $${z} \\ \n \u00e9'
+        expression = _fetch_expression([{"a": value}]).replace("(builtins.fetchTree entry).outPath", "entry")
+        success, stdout, stderr = await _run_nix_command(["eval", "--json", "--file", "-"], stdin=expression)
+        assert success, stderr
+        assert json.loads(stdout) == [{"a": value}]
 
     @pytest.mark.asyncio
     async def test_invalid_input_name(self, repo_root):
         """Test error handling for non-existent input."""
         result = await nix_fn(action="flake-inputs", type="ls", query="nonexistent-input-xyz", source=repo_root)
-        # Should either fail with input not found or flake error
-        assert "NOT_FOUND" in result or "Error" in result or "FLAKE_ERROR" in result
+        assert "NOT_FOUND" in result
         assert_plain_text(result)
 
     @pytest.mark.asyncio

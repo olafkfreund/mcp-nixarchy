@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_http_request
 from mcp.types import ToolAnnotations
 
 from . import __version__
@@ -83,10 +84,8 @@ from .sources import (
     _flake_inputs_list,
     _flake_inputs_ls,
     _flake_inputs_read,
-    _flatten_inputs,
     _format_nixvim_option,
     _format_nvf_option,
-    _get_flake_inputs,
     _get_noogle_aliases,
     _get_noogle_description,
     _get_noogle_function_path,
@@ -231,6 +230,15 @@ def env_bool(name: str, default: bool = False) -> bool:
     if value in _FALSE_TOKENS:
         return False
     raise ValueError(f"{name} must be a boolean (true/false/1/0/yes/no), got {raw!r}")
+
+
+def _over_http() -> bool:
+    """Tell whether the current call arrived in an HTTP request, whatever the settings say."""
+    try:
+        get_http_request()
+    except RuntimeError:
+        return False
+    return True
 
 
 # =============================================================================
@@ -490,9 +498,7 @@ async def nix(
         return await asyncio.to_thread(_list_channels)
 
     elif action == "flake-inputs":
-        if os.environ.get("MCP_NIXOS_TRANSPORT", "").strip().lower() == "http" and not env_bool(
-            "MCP_NIXOS_ALLOW_FLAKE_INPUTS"
-        ):
+        if _over_http() and not env_bool("MCP_NIXOS_ALLOW_FLAKE_INPUTS"):
             return error("flake-inputs is disabled over HTTP transport; set MCP_NIXOS_ALLOW_FLAKE_INPUTS=1 to enable")
 
         # Known source names mean the current project; anything else is a flake directory
@@ -539,6 +545,8 @@ async def nix(
         return await _check_binary_cache(query, version, system)
 
     elif action == "store":
+        if _over_http() and not env_bool("MCP_NIXOS_ALLOW_STORE"):
+            return error("store is disabled over HTTP transport; set MCP_NIXOS_ALLOW_STORE=1 to enable")
         if type not in ["ls", "read"]:
             return error(
                 "Type must be one of: ls, read for store. "
@@ -841,8 +849,6 @@ __all__ = [
     "_info_nixhub",
     # Flake inputs functions
     "_run_nix_command",
-    "_get_flake_inputs",
-    "_flatten_inputs",
     "_flake_inputs_list",
     "_flake_inputs_ls",
     "_flake_inputs_read",

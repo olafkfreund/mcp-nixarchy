@@ -13,6 +13,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from fastmcp import Client
+from mcp_nixos.server import mcp, nix
 
 pytestmark = pytest.mark.unit
 
@@ -108,3 +110,55 @@ def test_the_readme_example_allows_a_proxy_name():
         assert status(port, "mcp.example.org", "https://mcp.example.org") == 200
         assert status(port, "other.example") == 421
         assert status(port, "mcp.example.org", "https://other.example") == 403
+
+
+START_WITHOUT_MAIN = """
+import asyncio, os
+os.environ.pop("MCP_NIXOS_TRANSPORT")
+from mcp_nixos.server import mcp
+asyncio.run(mcp.run_async(transport="http", host="127.0.0.1", port=int(os.environ["TEST_PORT"]), path="/mcp"))
+"""
+STORE_CALL = {"action": "store", "type": "ls", "query": f"/nix/store/{'0' * 32}-missing"}
+FLAKE_CALL = {"action": "flake-inputs", "source": "/nonexistent"}
+
+
+async def call(target: object, arguments: dict[str, str]) -> str:
+    async with Client(target) as client:
+        return (await client.call_tool("nix", arguments)).data
+
+
+@pytest.mark.parametrize("stateless", ["0", "1"])
+async def test_local_access_is_off_over_http(stateless):
+    with running_server(MCP_NIXOS_STATELESS_HTTP=stateless) as port:
+        url = f"http://127.0.0.1:{port}/mcp"
+        assert "set MCP_NIXOS_ALLOW_STORE=1" in await call(url, STORE_CALL)
+        assert "set MCP_NIXOS_ALLOW_FLAKE_INPUTS=1" in await call(url, FLAKE_CALL)
+
+
+async def test_the_transport_counts_and_not_the_environment():
+    with running_server(START_WITHOUT_MAIN) as port:
+        url = f"http://127.0.0.1:{port}/mcp"
+        assert "set MCP_NIXOS_ALLOW_STORE=1" in await call(url, STORE_CALL)
+        assert "set MCP_NIXOS_ALLOW_FLAKE_INPUTS=1" in await call(url, FLAKE_CALL)
+
+
+@pytest.mark.parametrize(
+    ("setting", "allowed", "refused"),
+    [
+        ("MCP_NIXOS_ALLOW_STORE", STORE_CALL, FLAKE_CALL),
+        ("MCP_NIXOS_ALLOW_FLAKE_INPUTS", FLAKE_CALL, STORE_CALL),
+    ],
+)
+async def test_each_setting_opens_only_its_own_action(setting, allowed, refused):
+    with running_server(**{setting: "1"}) as port:
+        url = f"http://127.0.0.1:{port}/mcp"
+        assert "disabled over HTTP" not in await call(url, allowed)
+        assert "disabled over HTTP" in await call(url, refused)
+
+
+async def test_other_transports_need_no_setting(monkeypatch):
+    # The variable alone must not switch anything off when no HTTP request is involved.
+    monkeypatch.setenv("MCP_NIXOS_TRANSPORT", "http")
+    for arguments in (STORE_CALL, FLAKE_CALL):
+        assert "disabled over HTTP" not in await call(mcp, arguments)
+        assert "disabled over HTTP" not in await nix(**arguments)

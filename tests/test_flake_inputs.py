@@ -1,9 +1,13 @@
 """Tests for flake-inputs functionality."""
 
+import asyncio
 import json
 import os
-import tempfile
-from unittest.mock import AsyncMock, MagicMock, patch
+import re
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from mcp_nixos.server import (
@@ -11,13 +15,11 @@ from mcp_nixos.server import (
     _flake_inputs_list,
     _flake_inputs_ls,
     _flake_inputs_read,
-    _flatten_inputs,
     _format_size,
-    _get_flake_inputs,
     _run_nix_command,
     nix,
 )
-from mcp_nixos.sources.flake_inputs import _inside_input
+from mcp_nixos.sources.flake_inputs import _fetch_expression, _inside_input
 
 # Get underlying function from MCP tool wrapper.
 # FastMCP 2.x wrapped @mcp.tool() functions as FunctionTool (with .fn); FastMCP 3.x
@@ -25,6 +27,10 @@ from mcp_nixos.sources.flake_inputs import _inside_input
 nix_fn = getattr(nix, "fn", nix)
 
 HASH = "0123456789abcdfghijklmnpqrsvwxyz"
+GITHUB = {"type": "github", "owner": "o", "repo": "r", "rev": "0" * 40, "narHash": "sha256-x"}
+LOCK_WITH_ONE_INPUT = json.dumps(
+    {"version": 7, "root": "root", "nodes": {"root": {"inputs": {"a": "a"}}, "a": {"locked": GITHUB}}}
+)
 
 
 @pytest.mark.unit
@@ -64,71 +70,6 @@ class TestFormatSize:
     def test_gigabytes(self):
         assert _format_size(1024 * 1024 * 1024) == "1.0 GB"
         assert _format_size(int(2.5 * 1024 * 1024 * 1024)) == "2.5 GB"
-
-
-@pytest.mark.unit
-class TestFlattenInputs:
-    """Test _flatten_inputs helper."""
-
-    def test_empty_inputs(self):
-        data = {"path": "/nix/store/xxx", "inputs": {}}
-        result = _flatten_inputs(data)
-        assert result == {}
-
-    def test_simple_inputs(self):
-        data = {
-            "path": "/nix/store/xxx",
-            "inputs": {
-                "nixpkgs": {"path": "/nix/store/abc-nixpkgs", "inputs": {}},
-                "flake-utils": {"path": "/nix/store/def-utils", "inputs": {}},
-            },
-        }
-        result = _flatten_inputs(data)
-        assert result == {
-            "nixpkgs": "/nix/store/abc-nixpkgs",
-            "flake-utils": "/nix/store/def-utils",
-        }
-
-    def test_nested_inputs(self):
-        data = {
-            "path": "/nix/store/xxx",
-            "inputs": {
-                "flake-parts": {
-                    "path": "/nix/store/abc-parts",
-                    "inputs": {
-                        "nixpkgs-lib": {"path": "/nix/store/def-lib", "inputs": {}},
-                    },
-                },
-            },
-        }
-        result = _flatten_inputs(data)
-        assert result == {
-            "flake-parts": "/nix/store/abc-parts",
-            "flake-parts.nixpkgs-lib": "/nix/store/def-lib",
-        }
-
-    def test_deeply_nested_inputs(self):
-        data = {
-            "inputs": {
-                "a": {
-                    "path": "/nix/store/a",
-                    "inputs": {
-                        "b": {
-                            "path": "/nix/store/b",
-                            "inputs": {
-                                "c": {"path": "/nix/store/c", "inputs": {}},
-                            },
-                        },
-                    },
-                },
-            },
-        }
-        result = _flatten_inputs(data)
-        assert result == {
-            "a": "/nix/store/a",
-            "a.b": "/nix/store/b",
-            "a.b.c": "/nix/store/c",
-        }
 
 
 @pytest.mark.unit
@@ -179,19 +120,6 @@ class TestRunNixCommand:
             assert stderr == "error message"
 
     @pytest.mark.asyncio
-    async def test_timeout(self):
-        with patch("mcp_nixos.server.asyncio.create_subprocess_exec") as mock_exec:
-            mock_process = AsyncMock()
-            mock_process.communicate.side_effect = TimeoutError()
-            mock_process.kill = MagicMock()  # kill() is sync, not async
-            mock_process.wait = AsyncMock()
-            mock_exec.return_value = mock_process
-
-            success, stdout, stderr = await _run_nix_command(["flake", "archive"], timeout=1)
-            assert success is False
-            assert "timed out" in stderr.lower()
-
-    @pytest.mark.asyncio
     async def test_nix_not_found(self):
         with patch("mcp_nixos.server.asyncio.create_subprocess_exec") as mock_exec:
             mock_exec.side_effect = FileNotFoundError()
@@ -201,150 +129,244 @@ class TestRunNixCommand:
             assert "not found" in stderr.lower()
 
 
+def lock_with(**nodes: object) -> dict:
+    """A lock file whose root has the given inputs; a dict is `locked`, a tuple is (locked, inputs)."""
+    result: dict = {"root": {"inputs": {name: name for name in nodes if "_" not in name}}}
+    for name, value in nodes.items():
+        locked, inputs = value if isinstance(value, tuple) else (value, {})
+        result[name] = {"locked": locked, "inputs": inputs}
+    return {"version": 7, "root": "root", "nodes": result}
+
+
+def remote(kind: str, url: str, **more: object) -> dict:
+    return {"type": kind, "url": url, "narHash": "sha256-x", **more}
+
+
+@pytest.fixture
+def project(tmp_path):
+    """Return a function that writes a project with the given lock and returns its folder."""
+    folder = tmp_path / "project"
+    folder.mkdir()
+    (folder / "flake.nix").write_text("throw ''never evaluated''")
+
+    def write(lock: dict) -> str:
+        (folder / "flake.lock").write_text(json.dumps(lock))
+        return str(folder)
+
+    return write
+
+
+@pytest.fixture
+def fake_nix():
+    """Answer each fetch with one store path per entry, and record what nix was asked."""
+    asked: list[list[dict]] = []
+
+    async def run(args, stdin=None, timeout=60):
+        assert args == ["eval", "--json", "--file", "-"]
+        prefix, suffix = "map (entry: (builtins.fetchTree entry).outPath) (builtins.fromJSON ", ")"
+        assert stdin.startswith(prefix) and stdin.endswith(suffix)
+        entries = json.loads(json.loads(stdin[len(prefix) : -len(suffix)].replace("\\${", "${")))
+        asked.append(entries)
+        return True, json.dumps([f"/nix/store/{HASH}-{i}" for i in range(len(entries))]), ""
+
+    with (
+        patch("mcp_nixos.server._check_nix_available", return_value=True),
+        patch("mcp_nixos.server._run_nix_command", side_effect=run),
+    ):
+        yield asked
+
+
+LOCAL = {
+    "absolute path": {"type": "path", "path": "/home/someone/private", "narHash": "sha256-x"},
+    "path without a path": {"type": "path", "narHash": "sha256-x"},
+    "git file url": remote("git", "file:///home/someone/repo"),
+    "git plain path": remote("git", "/home/someone/repo"),
+    "git scp-like address": remote("git", "someone@host:repo"),
+    "git other helper": remote("git", "ext::something"),
+    "option-like host": remote("git", "ssh://-something/repo"),
+    "hg file url": remote("hg", "file:///home/someone/repo"),
+    "tarball file url": remote("tarball", "file:///home/someone/x.tar.gz"),
+    "file url in capitals": remote("file", "FILE:///etc/passwd"),
+    "url with a space in front": remote("file", " file:///etc/passwd"),
+    "no url": {"type": "file", "narHash": "sha256-x"},
+    "registry name": {"type": "indirect", "id": "nixpkgs", "narHash": "sha256-x"},
+    "unknown type": {"type": "new", "narHash": "sha256-x"},
+    "no narHash": {k: v for k, v in GITHUB.items() if k != "narHash"},
+    "nested value": {**GITHUB, "owner": {"x": 1}},
+    "nothing locked": None,
+}
+
+
 @pytest.mark.unit
-class TestGetFlakeInputs:
-    """Test _get_flake_inputs helper."""
+class TestRefusedInputs:
+    @pytest.mark.parametrize("locked", LOCAL.values(), ids=LOCAL)
+    async def test_one_bad_input_refuses_the_project(self, project, fake_nix, locked):
+        direct = project(lock_with(good=GITHUB, bad=locked))
+        for result in (
+            await _flake_inputs_list(direct),
+            await _flake_inputs_ls(direct, "good", 5),
+            await _flake_inputs_read(direct, "good:flake.nix", 5),
+        ):
+            assert "Error (FLAKE_ERROR)" in result
+            assert "Input 'bad'" in result
+        nested = project(lock_with(good=(GITHUB, {"bad": "bad_node"}), bad_node=locked))
+        assert "Input 'good.bad'" in await _flake_inputs_list(nested)
+        assert fake_nix == [], "nix must not be started"
 
-    @pytest.mark.asyncio
-    async def test_not_a_flake_directory(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            success, data, err_msg = await _get_flake_inputs(tmpdir)
-            assert success is False
-            assert "no flake.nix found" in err_msg.lower()
-
-    @pytest.mark.asyncio
-    async def test_successful_flake_archive(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            # Create a fake flake.nix
-            flake_path = os.path.join(tmpdir, "flake.nix")
-            with open(flake_path, "w") as f:
-                f.write("{ }")
-
-            mock_output = json.dumps(
-                {
-                    "path": "/nix/store/xxx",
-                    "inputs": {"nixpkgs": {"path": "/nix/store/abc-nixpkgs", "inputs": {}}},
-                }
-            )
-
-            with patch("mcp_nixos.server._run_nix_command") as mock_run:
-                mock_run.return_value = (True, mock_output, "")
-                success, data, err_msg = await _get_flake_inputs(tmpdir)
-                assert success is True
-                assert data is not None
-                assert "inputs" in data
+    @pytest.mark.parametrize(
+        "locked",
+        [
+            GITHUB,
+            {**GITHUB, "type": "gitlab", "host": "gitlab.example.org"},
+            {**GITHUB, "type": "sourcehut"},
+            remote("git", "https://example.org/r", rev="0" * 40, revCount=3),
+            remote("git", "ssh://git@example.org/r"),
+            remote("git", "git://example.org/r"),
+            remote("hg", "https://example.org/r"),
+            remote("tarball", "https://example.org/x.tar.gz", lastModified=1),
+            remote("file", "http://example.org/x"),
+        ],
+    )
+    async def test_remote_inputs_are_fetched(self, project, fake_nix, locked):
+        result = await _flake_inputs_list(project(lock_with(a=locked)))
+        assert f"* a\n  /nix/store/{HASH}-0" in result
+        assert fake_nix == [[locked]]
 
 
 @pytest.mark.unit
-class TestFlakeInputsList:
-    """Test _flake_inputs_list function."""
+class TestLockFile:
+    async def test_names_follows_and_duplicates(self, project, fake_nix):
+        other = {**GITHUB, "repo": "other"}
+        lock = lock_with(a=(GITHUB, {"n": "n_1", "f": ["b"]}), b=other, n_1={**GITHUB, "dir": "sub"})
+        result = await _flake_inputs_list(project(lock))
+        assert "(3 found)" in result
+        assert [line[2:] for line in result.splitlines() if line.startswith("* ")] == ["a", "a.n", "b"]
+        assert len(fake_nix[0]) == 2, "`dir` is dropped, so a and a.n are the same entry"
 
-    @pytest.mark.asyncio
-    async def test_nix_not_available(self):
-        with patch("mcp_nixos.server._check_nix_available", return_value=False):
-            result = await _flake_inputs_list(".")
-            assert "NIX_NOT_FOUND" in result
+    async def test_ls_and_read_fetch_only_the_named_input(self, project, fake_nix):
+        folder = project(lock_with(a=GITHUB, b={**GITHUB, "repo": "other"}))
+        await _flake_inputs_ls(folder, "b", 5)
+        await _flake_inputs_read(folder, "b:f", 5)
+        assert [[entry["repo"] for entry in entries] for entries in fake_nix] == [["other"], ["other"]]
 
-    @pytest.mark.asyncio
-    async def test_not_a_flake(self):
-        with patch("mcp_nixos.server._check_nix_available", return_value=True):
-            with tempfile.TemporaryDirectory() as tmpdir:
-                result = await _flake_inputs_list(tmpdir)
-                assert "FLAKE_ERROR" in result
+    @pytest.mark.parametrize(
+        ("locked", "note"),
+        [
+            ({"type": "path", "path": "./sub"}, "part of the flake that names it: ./sub"),
+            (remote("git", "https://example.org/r", submodules=True), "it uses git submodules"),
+            (remote("git", "https://example.org/r", lfs=True), "it uses git LFS"),
+        ],
+    )
+    async def test_some_inputs_are_only_listed(self, project, fake_nix, locked, note):
+        folder = project(lock_with(a=GITHUB, b=locked))
+        assert note in await _flake_inputs_list(folder)
+        for result in (await _flake_inputs_ls(folder, "b", 5), await _flake_inputs_read(folder, "b:f", 5)):
+            assert "NOT_FETCHED" in result
+            assert note in result
+        assert fake_nix == [[GITHUB]]
 
-    @pytest.mark.asyncio
-    async def test_successful_list(self):
-        with patch("mcp_nixos.server._check_nix_available", return_value=True):
-            mock_data = {
-                "path": "/nix/store/xxx",
-                "inputs": {
-                    "nixpkgs": {"path": "/nix/store/abc-nixpkgs", "inputs": {}},
-                    "flake-utils": {"path": "/nix/store/def-utils", "inputs": {}},
-                },
-            }
-            with patch("mcp_nixos.server._get_flake_inputs", return_value=(True, mock_data, "")):
-                result = await _flake_inputs_list(".")
-                assert "Flake inputs (2 found)" in result
-                assert "nixpkgs" in result
-                assert "flake-utils" in result
-                assert "/nix/store/abc-nixpkgs" in result
+    async def test_only_listed_inputs_need_no_nix(self, project, fake_nix):
+        assert "* a\n  (part of" in await _flake_inputs_list(project(lock_with(a={"type": "path", "path": "./s"})))
+        assert fake_nix == []
+
+    async def test_a_project_without_inputs(self, project, fake_nix):
+        assert "No inputs found" in await _flake_inputs_list(project(lock_with()))
+
+    async def test_without_a_lock(self, project, fake_nix):
+        folder = project({})
+        os.unlink(os.path.join(folder, "flake.lock"))
+        result = await _flake_inputs_list(folder)
+        assert "nix flake lock" in result
+        assert os.listdir(folder) == ["flake.nix"]
+
+    async def test_without_a_flake(self, tmp_path, fake_nix):
+        assert "no flake.nix found" in await _flake_inputs_list(str(tmp_path))
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "secret",
+            "[]",
+            "{}",
+            "[" * 100_000,
+            '{"nodes": {"root": {"inputs": {"a": "gone"}}}, "root": "root"}',
+            '{"nodes": {"root": {"inputs": {"a": {}}}}, "root": "root"}',
+            '{"nodes": [], "root": "root"}',
+            '"' + "x" * (1024 * 1024) + '"',
+        ],
+        ids=range(8),
+    )
+    async def test_broken_locks(self, project, fake_nix, text):
+        folder = project({})
+        Path(folder, "flake.lock").write_text(text)
+        result = await _flake_inputs_list(folder)
+        assert "Error (FLAKE_ERROR): flake.lock" in result
+        assert "secret" not in result
+        assert fake_nix == []
+
+    async def test_a_lock_that_refers_to_itself_ends(self, project, fake_nix):
+        for name in ("a", "a" * 900):
+            lock = {"root": "root", "nodes": {"root": {"inputs": {name: "a"}}, "a": {"locked": GITHUB}}}
+            lock["nodes"]["a"]["inputs"] = {name: "a", "b": "a"}
+            assert "more than 1000 inputs" in await _flake_inputs_list(project(lock))
+        assert fake_nix == []
+
+    def test_values_cannot_leave_the_string(self):
+        value = '${x} "; \\${y} $${z} \n é'
+        expression = _fetch_expression([{"a": value}])
+        assert not re.search(r"(?<!\\)\$\{", expression)
+        assert "\n" not in expression
+
+    @pytest.mark.parametrize("answer", ["null", "[]", "[1]", '["/etc/passwd"]', "nonsense"])
+    async def test_unexpected_answers_from_nix(self, project, answer):
+        with (
+            patch("mcp_nixos.server._check_nix_available", return_value=True),
+            patch("mcp_nixos.server._run_nix_command", return_value=(True, answer, "")),
+        ):
+            assert "Unexpected answer from nix" in await _flake_inputs_list(project(lock_with(a=GITHUB)))
+
+    async def test_a_failed_fetch_is_reported(self, project):
+        with (
+            patch("mcp_nixos.server._check_nix_available", return_value=True),
+            patch("mcp_nixos.server._run_nix_command", return_value=(False, "", "error: no network")),
+        ):
+            assert "no network" in await _flake_inputs_list(project(lock_with(a=GITHUB)))
 
 
 @pytest.mark.unit
 class TestFlakeInputsLs:
-    """Test _flake_inputs_ls function."""
+    async def test_input_not_found(self, project, fake_nix):
+        result = await _flake_inputs_ls(project(lock_with(nixpkgs=GITHUB)), "nonexistent", 20)
+        assert "NOT_FOUND" in result
+        assert "Available: nixpkgs" in result
 
-    @pytest.mark.asyncio
-    async def test_nix_not_available(self):
-        with patch("mcp_nixos.server._check_nix_available", return_value=False):
-            result = await _flake_inputs_ls(".", "nixpkgs", 20)
-            assert "NIX_NOT_FOUND" in result
-
-    @pytest.mark.asyncio
-    async def test_input_not_found(self):
-        with patch("mcp_nixos.server._check_nix_available", return_value=True):
-            mock_data = {
-                "path": "/nix/store/xxx",
-                "inputs": {"nixpkgs": {"path": "/nix/store/abc", "inputs": {}}},
-            }
-            with patch("mcp_nixos.server._get_flake_inputs", return_value=(True, mock_data, "")):
-                result = await _flake_inputs_ls(".", "nonexistent", 20)
-                assert "NOT_FOUND" in result
-                assert "nixpkgs" in result  # Should suggest available inputs
-
-    @pytest.mark.asyncio
-    async def test_ls_honours_limit(self, tmp_path):
-        for i in range(30):
-            (tmp_path / f"f{i:02}.nix").write_text("x")
-        mock_data = {"path": "/nix/store/xxx", "inputs": {"nixpkgs": {"path": str(tmp_path), "inputs": {}}}}
-        with (
-            patch("mcp_nixos.server._check_nix_available", return_value=True),
-            patch("mcp_nixos.server._get_flake_inputs", return_value=(True, mock_data, "")),
-            patch("mcp_nixos.sources.flake_inputs._resolve_store_path", side_effect=str),
-        ):
-            result = await _flake_inputs_ls(".", "nixpkgs", 5)
-        assert "showing 5 of 30" in result
-        assert len([ln for ln in result.splitlines() if ln.startswith("  f")]) == 5
-
-    @pytest.mark.asyncio
-    async def test_a_long_listing_can_be_shown_in_full(self, tmp_path):
+    async def test_limits(self, project, fake_nix, tmp_path, monkeypatch):
         for i in range(600):
             (tmp_path / f"f{i:03}.nix").write_text("x")
-        mock_data = {"path": "/nix/store/xxx", "inputs": {"nixpkgs": {"path": str(tmp_path), "inputs": {}}}}
-        with (
-            patch("mcp_nixos.server._check_nix_available", return_value=True),
-            patch("mcp_nixos.server._get_flake_inputs", return_value=(True, mock_data, "")),
-            patch("mcp_nixos.sources.flake_inputs._resolve_store_path", side_effect=str),
-        ):
+        folder = project(lock_with(nixpkgs=GITHUB))
+        monkeypatch.chdir(folder)
+        with patch("mcp_nixos.sources.flake_inputs._inside_input", return_value=str(tmp_path)):
+            short = await _flake_inputs_ls(folder, "nixpkgs", 5)
             default = await nix_fn(action="flake-inputs", type="ls", query="nixpkgs")
             full = await nix_fn(action="flake-inputs", type="ls", query="nixpkgs", limit=2000)
-        assert "showing 500 of 600" in default
+        assert "showing 5 of 601" in short
+        assert "showing 500 of 601" in default
         assert "showing" not in full
         assert len([ln for ln in full.splitlines() if ln.startswith("  f")]) == 600
 
 
 @pytest.mark.unit
-class TestFlakeInputsRead:
-    """Test _flake_inputs_read function."""
-
-    @pytest.mark.asyncio
+class TestNixMissingAndQueryFormat:
     async def test_nix_not_available(self):
         with patch("mcp_nixos.server._check_nix_available", return_value=False):
-            result = await _flake_inputs_read(".", "nixpkgs:flake.nix", 500)
-            assert "NIX_NOT_FOUND" in result
+            assert "NIX_NOT_FOUND" in await _flake_inputs_list(".")
+            assert "NIX_NOT_FOUND" in await _flake_inputs_ls(".", "nixpkgs", 20)
+            assert "NIX_NOT_FOUND" in await _flake_inputs_read(".", "nixpkgs:flake.nix", 500)
 
-    @pytest.mark.asyncio
-    async def test_invalid_format_no_colon(self):
+    @pytest.mark.parametrize("query", ["nixpkgs", "nixpkgs:", "nixpkgs:/"])
+    async def test_read_needs_a_file(self, query):
         with patch("mcp_nixos.server._check_nix_available", return_value=True):
-            result = await _flake_inputs_read(".", "nixpkgs", 500)
-            assert "INVALID_FORMAT" in result
-            assert "input:path" in result.lower()
-
-    @pytest.mark.asyncio
-    async def test_invalid_format_empty_path(self):
-        with patch("mcp_nixos.server._check_nix_available", return_value=True):
-            result = await _flake_inputs_read(".", "nixpkgs:", 500)
-            assert "INVALID_FORMAT" in result
+            assert "INVALID_FORMAT" in await _flake_inputs_read(".", query, 500)
 
 
 @pytest.mark.unit
@@ -361,10 +383,9 @@ class TestNixToolFlakeInputsRouting:
     @pytest.mark.asyncio
     async def test_ls_requires_query(self):
         with patch("mcp_nixos.server._check_nix_available", return_value=True):
-            with patch("mcp_nixos.server._get_flake_inputs", return_value=(True, {"inputs": {}}, "")):
-                result = await nix_fn(action="flake-inputs", type="ls")
-                assert "Error" in result
-                assert "Query required" in result
+            result = await nix_fn(action="flake-inputs", type="ls")
+            assert "Error" in result
+            assert "Query required" in result
 
     @pytest.mark.asyncio
     async def test_read_requires_query(self):
@@ -382,11 +403,8 @@ class TestNixToolFlakeInputsRouting:
     @pytest.mark.asyncio
     async def test_list_default_type(self):
         """Test that default type (packages) routes to list for flake-inputs."""
-        with patch("mcp_nixos.server._check_nix_available", return_value=True):
-            mock_data = {"path": "/nix/store/xxx", "inputs": {}}
-            with patch("mcp_nixos.server._get_flake_inputs", return_value=(True, mock_data, "")):
-                result = await nix_fn(action="flake-inputs")
-                assert "No inputs found" in result or "Flake inputs" in result
+        with patch("mcp_nixos.server._flake_inputs_list", return_value="listed"):
+            assert await nix_fn(action="flake-inputs") == "listed"
 
     @pytest.mark.asyncio
     async def test_source_as_flake_dir(self, tmp_path, monkeypatch):
@@ -406,7 +424,7 @@ class TestNixToolFlakeInputsRouting:
         cwd.mkdir()
         monkeypatch.chdir(cwd)
         monkeypatch.setattr(os.path, "expanduser", lambda p: str(cwd))
-        with patch("mcp_nixos.server._get_flake_inputs") as get:
+        with patch("mcp_nixos.server._flake_inputs_list") as get:
             result = await nix_fn(action="flake-inputs", source=str(outside), type="list")
         assert "SECURITY_ERROR" in result
         get.assert_not_called()
@@ -438,122 +456,99 @@ class TestNixToolFlakeInputsRouting:
         result = await nix_fn(action="flake-inputs", source="nixpkgs-typo", type="list")
         assert "Unknown source" in result
 
-    @pytest.mark.asyncio
-    async def test_disabled_over_http_without_flag(self, monkeypatch):
-        monkeypatch.setenv("MCP_NIXOS_TRANSPORT", "http")
-        monkeypatch.delenv("MCP_NIXOS_ALLOW_FLAKE_INPUTS", raising=False)
-        result = await nix_fn(action="flake-inputs")
-        assert "disabled over HTTP" in result
 
-    @pytest.mark.asyncio
-    async def test_http_with_flag_passes_through(self, monkeypatch):
-        monkeypatch.setenv("MCP_NIXOS_TRANSPORT", "http")
-        monkeypatch.setenv("MCP_NIXOS_ALLOW_FLAKE_INPUTS", "1")
-        with patch("mcp_nixos.server._flake_inputs_list", return_value="listed") as lst:
-            result = await nix_fn(action="flake-inputs")
-        assert result == "listed"
-        lst.assert_called_once()
+@pytest.mark.unit
+class TestReadLimits:
+    """read accepts 1-2000 lines and defaults to 500."""
+
+    async def test_limits_reach_the_reader(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        with patch("mcp_nixos.server._flake_inputs_read", return_value="text") as read:
+            await nix_fn(action="flake-inputs", type="read", query="a:f")
+            await nix_fn(action="flake-inputs", type="read", query="a:f", limit=2000)
+        assert [c.args[2] for c in read.call_args_list] == [500, 2000]
+
+
+FAKE_NIX = """#!/bin/sh
+sleep 300 &
+echo $! > "$PID_FILE"
+sleep 300
+"""
+
+
+def is_running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+async def eventually(condition) -> bool:
+    for _ in range(100):
+        if condition():
+            return True
+        await asyncio.sleep(0.05)
+    return False
 
 
 @pytest.mark.unit
-class TestPlainTextOutput:
-    """Verify flake-inputs outputs are plain text."""
+class TestNoLeftoverProcesses:
+    """nix and everything it started end together with the call."""
 
-    @pytest.mark.asyncio
-    async def test_list_no_xml(self):
-        with patch("mcp_nixos.server._check_nix_available", return_value=True):
-            mock_data = {
-                "path": "/nix/store/xxx",
-                "inputs": {"nixpkgs": {"path": "/nix/store/abc", "inputs": {}}},
-            }
-            with patch("mcp_nixos.server._get_flake_inputs", return_value=(True, mock_data, "")):
-                result = await _flake_inputs_list(".")
-                assert not result.strip().startswith("<")
-                assert "</result>" not in result
+    @pytest.fixture
+    def pid_file(self, tmp_path, monkeypatch):
+        """Put a `nix` on PATH that starts a child and then hangs."""
+        fake = tmp_path / "bin" / "nix"
+        fake.parent.mkdir()
+        fake.write_text(FAKE_NIX)
+        fake.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("PID_FILE", str(tmp_path / "pid"))
+        return tmp_path / "pid"
 
-    @pytest.mark.asyncio
-    async def test_error_no_xml(self):
-        with patch("mcp_nixos.server._check_nix_available", return_value=False):
-            result = await _flake_inputs_list(".")
-            assert not result.strip().startswith("<")
-            assert "</error>" not in result
+    async def test_timeout(self, pid_file):
+        success, _, stderr = await _run_nix_command(["x"], timeout=1)
+        assert not success
+        assert "timed out" in stderr
+        pid = int(pid_file.read_text())
+        assert await eventually(lambda: not is_running(pid))
+
+    async def test_cancelled_call(self, pid_file):
+        task = asyncio.create_task(_run_nix_command(["x"]))
+        assert await eventually(lambda: pid_file.exists() and pid_file.read_text().strip())
+        pid = int(pid_file.read_text())
+        assert is_running(pid)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert await eventually(lambda: not is_running(pid))
+
+    async def test_pi_extension_cancel(self, pid_file, tmp_path):
+        """Pi cancels by sending SIGTERM to the Python process it started."""
+        repo = Path(__file__).parent.parent
+        extension = repo / ".pi" / "extensions" / "mcp-nixos.ts"
+        if not extension.exists():
+            pytest.skip("the package build has no .pi folder")
+        script = re.search(r"PYTHON_SCRIPT = (?:String\.raw)?`(.*?)`;", extension.read_text(), re.S)
+        assert script
+        (tmp_path / "flake.nix").write_text("{}")
+        (tmp_path / "flake.lock").write_text(LOCK_WITH_ONE_INPUT)
+        env = {**os.environ, "PI_NIXOS_TOOL": "nix", "PI_NIXOS_ARGS": '{"action": "flake-inputs"}'}
+        env["PYTHONPATH"] = str(repo)
+        process = subprocess.Popen([sys.executable, "-c", script[1]], cwd=tmp_path, env=env, stderr=subprocess.DEVNULL)
+        assert await eventually(lambda: pid_file.exists() and pid_file.read_text().strip())
+        pid = int(pid_file.read_text())
+        process.terminate()
+        await asyncio.to_thread(process.wait, 20)
+        assert await eventually(lambda: not is_running(pid))
 
 
 @pytest.mark.unit
-class TestBugFixes:
-    """Tests for bug fixes identified in peer review."""
-
-    @pytest.mark.asyncio
-    async def test_flake_inputs_read_limit_above_100(self, monkeypatch):
-        """Bug #1: flake-inputs read should accept limits > 100 (up to 2000)."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            monkeypatch.chdir(tmpdir)
-            # Create a fake flake.nix
-            with open(os.path.join(tmpdir, "flake.nix"), "w") as f:
-                f.write("{}")
-
-            with patch("mcp_nixos.server._check_nix_available", return_value=True):
-                mock_data = {
-                    "path": "/nix/store/xxx",
-                    "inputs": {"test-input": {"path": "/nix/store/abc-input", "inputs": {}}},
-                }
-                with patch("mcp_nixos.server._get_flake_inputs", return_value=(True, mock_data, "")):
-                    # Limit of 500 should NOT return "Limit must be 1-100" error
-                    result = await nix_fn(
-                        action="flake-inputs",
-                        type="read",
-                        query="test-input:file.txt",
-                        source=tmpdir,
-                        limit=500,
-                    )
-                    # Should NOT be rejected with limit error
-                    assert "Limit must be 1-100" not in result
-
-    @pytest.mark.asyncio
-    async def test_flake_inputs_read_default_limit_is_500(self, monkeypatch):
-        """Bug #2: flake-inputs read with default limit should use 500, not 20."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            monkeypatch.chdir(tmpdir)
-            # Create a fake flake.nix
-            with open(os.path.join(tmpdir, "flake.nix"), "w") as f:
-                f.write("{}")
-
-            with patch("mcp_nixos.server._check_nix_available", return_value=True):
-                mock_data = {
-                    "path": tmpdir,
-                    "inputs": {"test-input": {"path": "/nix/store/abc-input", "inputs": {}}},
-                }
-                with patch("mcp_nixos.server._get_flake_inputs", return_value=(True, mock_data, "")):
-                    with patch("mcp_nixos.server._flake_inputs_read") as mock_read:
-                        mock_read.return_value = "file contents"
-                        await nix_fn(
-                            action="flake-inputs",
-                            type="read",
-                            query="test-input:test.txt",
-                            source=tmpdir,
-                        )
-                        # Verify _flake_inputs_read was called with 500 (DEFAULT_LINE_LIMIT)
-                        mock_read.assert_called_once()
-                        call_args = mock_read.call_args
-                        # The third argument is the limit
-                        actual_limit = call_args[0][2]
-                        assert actual_limit == 500, f"Expected limit 500, got {actual_limit}"
-
-    @pytest.mark.asyncio
-    async def test_subprocess_killed_on_timeout(self):
-        """Bug #3: subprocess should be killed when timeout occurs."""
-        # We test this by verifying the timeout handling cleans up the process
-        with patch("mcp_nixos.server.asyncio.create_subprocess_exec") as mock_exec:
-            mock_process = AsyncMock()
-            mock_process.communicate = AsyncMock(side_effect=TimeoutError())
-            mock_process.kill = MagicMock()  # kill() is sync, not async
-            mock_process.wait = AsyncMock()
-            mock_exec.return_value = mock_process
-
-            success, stdout, stderr = await _run_nix_command(["test"], timeout=1)
-
-            assert success is False
-            assert "timed out" in stderr.lower()
-            # The process should have been killed
-            mock_process.kill.assert_called_once()
-            mock_process.wait.assert_called_once()
+async def test_nix_input_and_closed_stdin(tmp_path, monkeypatch):
+    fake = tmp_path / "nix"
+    fake.write_text("#!/bin/sh\ncat\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    assert await _run_nix_command(["x"], stdin="1 + 1") == (True, "1 + 1", "")
+    assert await _run_nix_command(["x"], timeout=10) == (True, "", "")
