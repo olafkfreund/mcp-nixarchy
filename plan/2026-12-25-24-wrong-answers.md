@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 24
 tiers:
   1: "standard — small local logic, already written and tested for utensils/mcp-nixos#238"
