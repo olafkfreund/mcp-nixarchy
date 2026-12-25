@@ -2,6 +2,7 @@
 
 import os
 import re
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any, TypedDict
 
@@ -9,9 +10,25 @@ import requests
 from bs4 import BeautifulSoup
 from bs4.element import Tag
 from requests.adapters import HTTPAdapter
+from urllib3.exceptions import ProtocolError
 from urllib3.util.retry import Retry
 
 from .config import DocumentParseError
+
+
+class _Retry(Retry):
+    """urllib3 drops a timeout in the body of a 502, 503 or 504 and retries. Read the body here so it is raised."""
+
+    def increment(
+        self, method: str | None = None, url: str | None = None, response: Any = None, *args: Any, **kwargs: Any
+    ) -> Retry:
+        # Not on the last attempt: that response goes to the caller unread.
+        if response is not None and self.total:
+            with suppress(ProtocolError):  # a cut-off body is still retried
+                while response.read(65536, decode_content=False):  # in parts: the body can be large
+                    pass
+        return super().increment(method, url, response, *args, **kwargs)
+
 
 # Shared across to_thread workers: the connection pool is thread-safe and no API used sets cookies.
 # raise_on_status=False hands the last 5xx response back so callers' raise_for_status() still decides.
@@ -19,7 +36,7 @@ from .config import DocumentParseError
 # respect_retry_after_header=False: an upstream Retry-After must not park a worker, possibly holding a cache lock.
 HTTP = requests.Session()
 _adapter = HTTPAdapter(
-    max_retries=Retry(
+    max_retries=_Retry(
         total=2,
         read=False,
         backoff_factor=0.3,
