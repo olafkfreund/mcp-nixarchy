@@ -516,6 +516,13 @@ class TestLimits:
         assert "Stopped after 256.0 KB" in result
         assert len(result.encode()) < 257 * 1024
 
+    def test_a_line_that_fills_the_limit_exactly(self, tmp_path):
+        (tmp_path / "f").write_text("x" * (256 * 1024) + "\nnext")
+        result = _read_text(str(tmp_path / "f"), "label", 2000)
+        assert "(Showing 1 of 2 lines)" in result
+        assert "Stopped after 256.0 KB" in result
+        assert result.endswith("x")
+
     def test_a_file_over_the_size_limit_is_refused(self, tmp_path):
         (tmp_path / "f").write_text("x" * (1024 * 1024 + 1))
         assert "FILE_TOO_LARGE" in _read_text(str(tmp_path / "f"), "label", 5)

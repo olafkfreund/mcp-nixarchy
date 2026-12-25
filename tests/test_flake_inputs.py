@@ -177,7 +177,7 @@ def fake_nix():
 
 
 LOCAL = {
-    "absolute path": {"type": "path", "path": "/home/someone/private", "narHash": "sha256-x"},
+    "absolute path": {"type": "path", "path": "/home/someone/folder", "narHash": "sha256-x"},
     "path without a path": {"type": "path", "narHash": "sha256-x"},
     "git file url": remote("git", "file:///home/someone/repo"),
     "git plain path": remote("git", "/home/someone/repo"),
@@ -317,7 +317,9 @@ class TestLockFile:
         assert not re.search(r"(?<!\\)\$\{", expression)
         assert "\n" not in expression
 
-    @pytest.mark.parametrize("answer", ["null", "[]", "[1]", '["/etc/passwd"]', "nonsense"])
+    @pytest.mark.parametrize(
+        "answer", ["null", "[]", "[1]", f'{{"/nix/store/{HASH}-x": 1}}', '["/etc/passwd"]', "nonsense"]
+    )
     async def test_unexpected_answers_from_nix(self, project, answer):
         with (
             patch("mcp_nixos.server._check_nix_available", return_value=True),

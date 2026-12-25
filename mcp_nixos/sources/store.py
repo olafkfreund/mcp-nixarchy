@@ -129,7 +129,8 @@ def _read_text(path: str, label: str, limit: int) -> str:
     for line in lines[:limit]:
         encoded = line.encode()
         if len(encoded) > left:
-            shown.append(encoded[:left].decode("utf-8", "ignore"))
+            if left:
+                shown.append(encoded[:left].decode("utf-8", "ignore"))
             stopped = True
             break
         shown.append(line)

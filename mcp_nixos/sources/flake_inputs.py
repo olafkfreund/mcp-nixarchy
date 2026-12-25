@@ -187,11 +187,13 @@ async def _fetch_inputs(inputs: dict[str, LockedInput]) -> dict[str, str]:
         raise LockError(f"Failed to fetch flake inputs: {stderr.strip()}")
     try:
         paths = json.loads(stdout)
-        found = dict(zip(by_key, paths, strict=True))
-    except (TypeError, ValueError):
+    except ValueError:
         raise LockError("Unexpected answer from nix") from None
-    if not all(isinstance(p, str) and _resolve_store_path(p) for p in paths):
+    if not isinstance(paths, list) or len(paths) != len(by_key) or not all(isinstance(p, str) for p in paths):
         raise LockError("Unexpected answer from nix")
+    if None in await asyncio.to_thread(lambda: [_resolve_store_path(p) for p in paths]):
+        raise LockError("Unexpected answer from nix")
+    found = dict(zip(by_key, paths, strict=True))
     return {name: found[json.dumps(i.fetch, sort_keys=True)] for name, i in inputs.items() if i.fetch}
 
 
