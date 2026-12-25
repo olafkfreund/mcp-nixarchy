@@ -151,10 +151,13 @@ def _should_clauses(
                     }
                 }
             )
-    clauses.extend(
+    return clauses + _popularity_clauses(popularity)
+
+
+def _popularity_clauses(popularity: list[tuple[str, float]]) -> list[dict[str, Any]]:
+    return [
         {"rank_feature": {"field": field, "boost": 5.0, "saturation": {"pivot": pivot}}} for field, pivot in popularity
-    )
-    return clauses
+    ]
 
 
 def _option_should_clauses(words: list[str]) -> list[dict[str, Any]]:
@@ -263,6 +266,15 @@ def _search_nixos(query: str, search_type: str, limit: int, channel: str) -> str
     # Centralized preprocessing: trim + length cap (SSOT — downstream helpers
     # assume normalized input). Wildcard metacharacters are escaped per-clause.
     query = _normalize_query(query)
+    note = ""
+    if search_type == "packages" and _PYTHON3_SET_RE.match(query):
+        try:
+            resolved = _resolve_python3_set(query, channels[channel])
+        except Exception as e:
+            return error(str(e))
+        if resolved != query:
+            note = f"Note: '{query}' is '{resolved}' in this channel.\n\n"
+            query = resolved
     words = _query_words(query)
     if not words:
         # Nothing searchable left (empty or metacharacter-only query) — an empty
@@ -337,17 +349,79 @@ def _search_nixos(query: str, search_type: str, limit: int, channel: str) -> str
                 pkg_name = src.get("package_pname", "")
                 attr_name = src.get("package_attr_name", "")
                 display_pkg = attr_name or pkg_name
-                query_lower = query.lower()
-                matched_programs = [p for p in programs if p.lower() == query_lower]
+                command = "".join(words)
+                matched_programs = [p for p in programs if p.lower() == command]
                 for prog in matched_programs:
                     results.append(f"* {prog} (provided by {display_pkg})")
                     results.append("")
                     shown += 1
         if not shown:
             return f"No {search_type} found matching '{query}'"
-        return "\n".join([f"Found {shown} {search_type} matching '{query}':\n", *results]).strip()
+        return note + "\n".join([f"Found {shown} {search_type} matching '{query}':\n", *results]).strip()
     except Exception as e:
         return error(str(e))
+
+
+# nixpkgs spells the default Python set this way, but the index only has versioned sets.
+_PYTHON3_SET_RE = re.compile(r"python3(?:Packages|\.pkgs)(?=\.)")
+
+
+def _resolve_python3_set(name: str, index: str) -> str:
+    """Rewrite `python3Packages.x` to the set of the channel's `python3`, such as `python314Packages.x`."""
+    hits = es_query(index, _exact("package", "package_attr_name", "python3"), 1)
+    version = hits[0].get("_source", {}).get("package_pversion", "") if hits else ""
+    major_minor = "".join(version.split(".")[:2])
+    return _PYTHON3_SET_RE.sub(f"python{major_minor}Packages", name) if major_minor else name
+
+
+def _exact(kind: str, field: str, value: str) -> dict[str, Any]:
+    return {"bool": {"must": [{"term": {"type": kind}}, {"term": {field: value}}]}}
+
+
+def _find_by_other_name(name: str, info_type: str, index: str) -> list[dict[str, Any]]:
+    """Look a missing name up as an option, in other letter case and as a command, in one request."""
+
+    def clause(kind: str, match: dict[str, Any], boost: float) -> dict[str, Any]:
+        return {"constant_score": {"filter": {"bool": {"must": [{"term": {"type": kind}}, match]}}, "boost": boost}}
+
+    def same(field: str) -> dict[str, Any]:
+        return {"term": {field: {"value": name, "case_insensitive": True}}}
+
+    clauses = []
+    if info_type == "option" or "." in name:
+        clauses.append(clause("option", same("option_name"), 1000.0))
+        clauses.append(clause("option", {"prefix": {"option_name": name + "."}}, 500.0))
+    if info_type == "package":
+        clauses.append(clause("package", same("package_attr_name"), 800.0))
+        clauses.append(clause("package", same("package_pname"), 700.0))
+        clauses.append(clause("package", {"term": {"package_programs": name.lower()}}, 100.0))
+    return es_query(index, {"bool": {"should": clauses, "minimum_should_match": 1}}, 10)
+
+
+def _command_owners(hits: list[dict[str, Any]], command: str) -> str:
+    """Name the packages among the hits that install this command."""
+    sources = [h.get("_source", {}) for h in hits]
+    owners = [
+        s.get("package_attr_name", "")
+        for s in sources
+        if command.lower() in (p.lower() for p in s.get("package_programs") or [])
+    ]
+    return ", ".join(owners[:5])
+
+
+def _similar_names(name: str, info_type: str, index: str) -> list[str]:
+    query = _normalize_query(name)
+    if not _query_words(query):
+        return []
+    if info_type == "option":
+        field = "option_name"
+        q = _build_search_query(query, "option", _OPTION_SEARCH_FIELDS, field, _OPTION_PHRASE_FIELDS, [])
+    else:
+        field = "package_attr_name"
+        q = _build_search_query(
+            query, "package", _PACKAGE_SEARCH_FIELDS, field, _PACKAGE_PHRASE_FIELDS, _PACKAGE_POPULARITY
+        )
+    return [n for h in es_query(index, q, 5) if (n := h.get("_source", {}).get(field))]
 
 
 def _info_nixos(name: str, info_type: str, channel: str) -> str:
@@ -356,27 +430,37 @@ def _info_nixos(name: str, info_type: str, channel: str) -> str:
     if channel not in channels:
         return error(f"Invalid channel '{channel}'. {get_channel_suggestions(channel)}")
 
+    index = channels[channel]
+    notes: list[str] = []
+    resolved = name
     try:
         if info_type == "package":
             # Priority 1: exact attribute path match — one attr maps to one package, so
             # this is deterministic. Handles dotted names (kdePackages.qt6ct) and
             # disambiguates between packages that share a pname (firefox, firefox-esr,
             # firefox-mobile all have pname="firefox"). See GH #146.
-            attr_query = {"bool": {"must": [{"term": {"type": "package"}}, {"term": {"package_attr_name": name}}]}}
-            hits = es_query(channels[channel], attr_query, 1)
+            hits = es_query(index, _exact("package", "package_attr_name", name), 1)
             matched_via = "attribute" if hits else ""
 
             pname_candidates: list[dict[str, Any]] = []
-            if not hits:
+            alias = bool(not hits and _PYTHON3_SET_RE.match(name))
+            if alias:
+                resolved = _resolve_python3_set(name, index)
+                if resolved != name:
+                    hits = es_query(index, _exact("package", "package_attr_name", resolved), 1)
+                if hits:
+                    notes.append(f"Note: '{name}' is '{resolved}' in this channel.")
+            if not hits and not alias:
                 # Priority 2: pname match. Fetch up to 5 so we can detect ambiguity
                 # (multiple attrs sharing the same pname) and pick the canonical one.
-                pname_query = {"bool": {"must": [{"term": {"type": "package"}}, {"term": {"package_pname": name}}]}}
-                pname_candidates = es_query(channels[channel], pname_query, 5)
+                pname_query = _exact("package", "package_pname", name)
+                pname_query["bool"]["should"] = _popularity_clauses(_PACKAGE_POPULARITY)
+                pname_candidates = es_query(index, pname_query, 5)
                 if pname_candidates:
                     # Prefer the canonical entry (attr == pname). When none
-                    # exists, sort by attribute path so the tie-break is
-                    # deterministic across requests — ES does not guarantee
-                    # a stable order for equal-score term matches.
+                    # exists, take the most popular one, with the attribute path
+                    # as tie-break: ES does not guarantee a stable order for
+                    # equal scores.
                     canonical = [
                         h
                         for h in pname_candidates
@@ -388,26 +472,59 @@ def _info_nixos(name: str, info_type: str, channel: str) -> str:
                         chosen = sorted(
                             pname_candidates,
                             key=lambda h: (
+                                -(h.get("_score") or 0.0),
                                 h.get("_source", {}).get("package_attr_name", ""),
                                 h.get("_source", {}).get("package_pname", ""),
                             ),
                         )[0]
+                        notes.append(f"Note: no top-level attribute '{name}'; closest match by name.")
+                        # `rg` is an Emacs package by name, but the caller may mean ripgrep's command.
+                        programs_query = _exact("package", "package_programs", name.lower())
+                        programs_query["bool"]["should"] = _popularity_clauses(_PACKAGE_POPULARITY)
+                        if owners := _command_owners(es_query(index, programs_query, 5), name):
+                            notes.append(f"Note: the command '{name}' is provided by: {owners}.")
                     hits = [chosen]
                     matched_via = "pname"
         else:
-            query = {"bool": {"must": [{"term": {"type": "option"}}, {"term": {"option_name": name}}]}}
-            hits = es_query(channels[channel], query, 1)
+            hits = es_query(index, _exact("option", "option_name", name), 1)
             matched_via = "exact" if hits else ""
             pname_candidates = []
+            alias = False
+
+        if not hits and not alias and (hits := _find_by_other_name(name, info_type, index)):
+            first = hits[0].get("_source", {})
+            asked = name.lower()
+            option_name = first.get("option_name", "")
+            if option_name and option_name.lower() != asked:
+                children = sorted(n for h in hits if (n := h.get("_source", {}).get("option_name", "")))
+                more = " (first 10)" if len(hits) == 10 else ""
+                return "\n".join(
+                    [f"'{name}' is not an option itself. Options below it{more}:\n", *(f"* {n}" for n in children)]
+                )
+            if option_name:
+                if info_type == "package":
+                    notes.append(f"Note: '{option_name}' is a NixOS option, not a package.")
+                else:
+                    notes.append(f"Note: no option '{name}'; showing '{option_name}'.")
+                info_type = "option"
+            else:
+                attr = first.get("package_attr_name", "")
+                if asked in (attr.lower(), first.get("package_pname", "").lower()):
+                    notes.append(f"Note: no package '{name}'; showing '{attr}'.")
+                else:
+                    owners = _command_owners(hits, name)
+                    notes.append(f"Note: no package '{name}'; the command '{name}' is provided by: {owners}.")
 
         if not hits:
-            return error(f"{info_type.capitalize()} '{name}' not found", "NOT_FOUND")
+            similar = _similar_names(resolved, info_type, index)
+            hint = f". Similar: {', '.join(similar)}" if similar else ""
+            return error(f"{info_type.capitalize()} '{name}' not found{hint}", "NOT_FOUND")
 
         src = hits[0].get("_source", {})
         if info_type == "package":
             attr_name = src.get("package_attr_name", "")
             pname = src.get("package_pname", "")
-            info = [f"Package: {pname}"]
+            info = [*notes, f"Package: {pname}"]
             if attr_name and attr_name != pname:
                 info.append(f"Attribute: {attr_name}")
             info.append(f"Version: {src.get('package_pversion', '')}")
@@ -453,7 +570,7 @@ def _info_nixos(name: str, info_type: str, channel: str) -> str:
                     )
             return "\n".join(info)
         else:
-            info = [f"Option: {src.get('option_name', '')}"]
+            info = [*notes, f"Option: {src.get('option_name', '')}"]
             opt_type = src.get("option_type", "")
             if opt_type:
                 info.append(f"Type: {opt_type}")

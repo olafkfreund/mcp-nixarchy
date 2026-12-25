@@ -176,7 +176,10 @@ Each step is its own squash commit; revert it. No data or settings change.
 
 ## Deviations
 
-None yet.
+- Step 6: the new mocked and live cases are in `tests/test_nixos_lookup.py`
+  (covered by `tests/**`) instead of `tests/test_server.py`.
+- Step 6: a match by package name only also names the package behind a command of
+  that name, because `rg` otherwise led to `emacsPackages.rg` alone.
 
 ## Evidence
 
@@ -191,7 +194,30 @@ None yet.
 - 4: `pytest tests -m "not integration"` → 547 passed, 1 skipped; live: "dock autohide", "telescope enable", "map attrs", "git signing" and "how to pin nixpkgs" find the right entry, "git" and "map" are unchanged, "xyzzy plugh" stays not found
 - 5 red: `pytest tests/test_tools.py -k "partial_version or list_is_cut or stable_release or is_prerelease"` on the old code → 14 failed
 - 5: `pytest tests -m "not integration"` → 561 passed, 1 skipped; live: python 3.11 → 3.11.17, nodejs 20 → 20.20.2, NixHub python → 3.14.4 with "Newest pre-release: 3.15.0rc2"
+- 6 red: `pytest tests/test_nixos_lookup.py -m "not integration"` on the old code → 15 failed, 3 passed; the later case for a command hidden behind a name match → 1 failed
+- 6: `pytest tests/test_nixos_lookup.py -m integration` → 2 passed; live: python3Packages.requests → python314Packages.requests, services.openssh.enable → labelled option, Firefox → firefox, rg → names ripgrep, services.openssh → 10 options below it, google-chrom → "Similar: google-chrome"
+- 6: `pytest tests -m "not integration"` → 589 passed, 1 skipped; `ruff check .`, `ruff format --check`, `mypy mcp_nixos` → clean; `nix build -L` → 588 passed, 2 skipped, 82 live tests deselected
+- 6: `pytest tests -m integration` → 82 passed; after the last review fixes only `tests/test_integration.py` and `tests/test_nixos_lookup.py` were run again → 80 passed
+- O1: every call of issue #24 against the live services → 11 of 11 answer correctly, no raw dict in the nixarchy answer
+- O3: `nix build -L` on the last step → 588 passed, 2 skipped, 82 live tests deselected
+- O4: `pytest tests/test_nixos_lookup.py tests/test_search_query.py` → unknown names stay not found; live `xyzzyplugh` and "xyzzy plugh" too
 
 ## Review triage
 
 - codex-plan r1: not obtained (quota_exhausted, agent-mcp run 9f90abb5-fbf5-4bac-82b8-80a97abc356c)
+- codex-diff r1: not obtained (quota_exhausted, agent-mcp run 9d80e0d6-7bbf-4458-99c8-2318a4352642)
+- codex-diff r2: not obtained (quota_exhausted, agent-mcp run 75bd18e4-1661-477f-bbdc-07bc600cd398)
+- agy-diff r1: not obtained (denied_actions, agent-mcp run 41214e63-f43d-4de1-847c-bb69b7d33d66)
+- agy-diff r2: 6 findings
+- agy-diff r2 F1 pre-release check misses capitals and takes a commit suffix for a pre-release => fixed (mcp_nixos/sources/nixhub.py)
+- agy-diff r2 F2 a partial version can pick a pre-release => fixed (mcp_nixos/server.py)
+- agy-diff r2 F3 no test for the short-word guard in nix.dev search => fixed (tests/test_search_query.py)
+- agy-diff r2 F4 no test for the version header or for a package with only pre-releases => fixed (tests/test_tools.py)
+- agy-diff r2 F5 Noogle's word search is skipped when the exact phrase is found => rejected: the approved design; exact phrase matches stay as they were
+- agy-diff r2 F6 a declaration without url and name leaves an empty part => rejected: 0 of the 338 published entries lack both
+- agy-diff r3: 5 findings
+- agy-diff r3 F1 a missed python3Packages name gets no similar names => fixed (mcp_nixos/sources/nixos.py)
+- agy-diff r3 F2 the note says a name is itself when the python3 version is unknown => fixed (mcp_nixos/sources/nixos.py)
+- agy-diff r3 F3 the option note repeats the wrong letter case => fixed (mcp_nixos/sources/nixos.py)
+- agy-diff r3 F4 the request limit in a test is too loose => fixed (tests/test_nixos_lookup.py)
+- agy-diff r3 F5 test file and offline evidence not recorded => fixed (plan/2026-12-25-24-wrong-answers.md)
