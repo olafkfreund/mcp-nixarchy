@@ -15,7 +15,6 @@ reviewers:
 files:
   - plan/2026-12-25-24-wrong-answers.md
   - flake.nix
-  - README.md
   - mcp_nixos/utils.py
   - mcp_nixos/caches.py
   - mcp_nixos/server.py
@@ -182,3 +181,5 @@ None yet.
 ## Evidence
 
 ## Review triage
+
+- codex-plan r1: not obtained (quota_exhausted, agent-mcp run 9f90abb5-fbf5-4bac-82b8-80a97abc356c)
