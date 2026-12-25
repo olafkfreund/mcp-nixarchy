@@ -183,6 +183,7 @@ None yet.
 - 1 red: `pytest tests/test_main.py -k http_session` with the two new tests on the old code → 1 failed (three attempts, no Timeout), 3 passed
 - 1: `pytest tests/test_main.py` → 50 passed
 - O2: `pytest tests/test_main.py -k http_session` → stalled error is one request and a Timeout, a cut-off one is retried
+- 2: `flake.nix` → both test commands use `-m "not integration"`
 
 ## Review triage
 

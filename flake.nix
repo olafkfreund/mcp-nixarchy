@@ -67,7 +67,7 @@
             pytest-rerunfailures
           ];
           checkPhase = ''
-            pytest tests/ -m unit
+            pytest tests/ -m "not integration"
           '';
           dontCheckRuntimeDeps = true;
           pythonImportsCheck = [ "mcp_nixos" ];
@@ -283,7 +283,7 @@
                 category = "check";
                 name = "test-unit";
                 help = "run unit tests only (fast, offline)";
-                command = "cd \"$PRJ_ROOT\" && pytest tests/ -m unit \"$@\"";
+                command = "cd \"$PRJ_ROOT\" && pytest tests/ -m \"not integration\" \"$@\"";
               }
               {
                 category = "check";
