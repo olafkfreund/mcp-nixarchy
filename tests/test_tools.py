@@ -413,6 +413,7 @@ class TestDottedPackageNameSearch:
                     }
                 }
             ],
+            [],  # no package has a command of this name
         ]
 
         result = _info_nixos("kdePackages.qt6ct", "package", "unstable")
@@ -525,6 +526,7 @@ class TestInfoMatchPriority:
                     }
                 },
             ],
+            [],  # no package has a command of this name
         ]
 
         result = _info_nixos("chicken-srfi", "package", "unstable")
@@ -559,7 +561,9 @@ class TestInfoMatchPriority:
             [],
             candidates(["chickenPackages_5.chickenEggs.srfi-2", "chickenPackages_5.chickenEggs.srfi-1"]),
             [],
+            [],
             candidates(["chickenPackages_5.chickenEggs.srfi-1", "chickenPackages_5.chickenEggs.srfi-2"]),
+            [],
         ]
         r1 = _info_nixos("chicken-srfi", "package", "unstable")
         r2 = _info_nixos("chicken-srfi", "package", "unstable")
@@ -586,6 +590,7 @@ class TestInfoMatchPriority:
                     }
                 }
             ],
+            [],  # no package has a command of this name
         ]
 
         result = _info_nixos("qt6ct", "package", "unstable")

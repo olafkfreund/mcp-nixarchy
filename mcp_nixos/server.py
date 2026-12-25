@@ -357,6 +357,7 @@ async def nix(
         if not query:
             return error('Query required for search. Example: {"action": "search", "query": "firefox"}')
         if source == "nixos":
+            type = {"package": "packages", "option": "options", "program": "programs"}.get(type, type)
             if type not in ["packages", "options", "programs", "flakes"]:
                 return error(
                     "For source=nixos, type must be one of: packages, options, programs, flakes. "
