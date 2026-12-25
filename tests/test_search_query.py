@@ -9,6 +9,7 @@ any clause is built.
 from unittest.mock import Mock, patch
 
 import pytest
+from mcp_nixos.sources.nixdev import _search_nixdev
 from mcp_nixos.sources.nixos import (
     _MAX_QUERY_LEN,
     _OPTION_SEARCH_FIELDS,
@@ -24,6 +25,8 @@ from mcp_nixos.sources.nixos import (
     _weighted_fields,
     _wildcard_clauses,
 )
+from mcp_nixos.sources.nixvim import _search_nixvim
+from mcp_nixos.sources.noogle import _search_noogle
 
 
 def _wildcard_values(clauses, field):
@@ -312,3 +315,43 @@ class TestResultCount:
         ):
             result = _search_nixos("firefox", "packages", 5, "unstable")
         assert result.startswith("Found 2 packages matching 'firefox':")
+
+
+@pytest.mark.unit
+class TestSeveralWords:
+    """Words that are not next to each other still find what they name."""
+
+    def test_nixvim_name_and_description(self):
+        options = [
+            {"name": "plugins.telescope.enable", "description": "<p>Whether to enable telescope.</p>"},
+            {"name": "plugins.telescope.keymaps", "description": "<p>Mappings for the picker.</p>"},
+        ]
+        with patch("mcp_nixos.sources.nixvim.nixvim_cache.get_options", return_value=options):
+            assert "* plugins.telescope.enable" in _search_nixvim("enable telescope", 5)
+            assert "* plugins.telescope.keymaps" in _search_nixvim("telescope picker", 5)
+            assert "No Nixvim options" in _search_nixvim("telescope nonsense", 5)
+
+    def test_noogle_falls_back_to_words(self):
+        docs = [
+            {"meta": {"path": ["lib", "attrsets", "mapAttrs"], "title": "lib.attrsets.mapAttrs"}},
+            {"meta": {"path": ["lib", "lists", "map"], "title": "lib.lists.map"}},
+        ]
+        with patch("mcp_nixos.sources.noogle.noogle_cache.get_data", return_value=docs):
+            result = _search_noogle("map attrs", 5)
+            assert "lib.attrsets.mapAttrs" in result
+            assert "lib.lists.map\n" not in result + "\n"
+            assert "No Noogle functions" in _search_noogle("map nonsense", 5)
+
+    def test_nixdev_ignores_filler_words(self):
+        index = {
+            "docnames": ["pinning", "show"],
+            "titles": ["Pinning Nixpkgs", "Showing things"],
+            "terms": {"pin": 0, "nixpkg": [0, 1], "how": 1, "to": 1, "show": 1, "tool": 1, "into": 1},
+            "titleterms": {"pin": 0, "how": 1, "to": 1},
+        }
+        with patch("mcp_nixos.sources.nixdev.nixdev_cache.get_index", return_value=index):
+            result = _search_nixdev("how to pin nixpkgs", 5)
+            assert result.index("Pinning Nixpkgs") < result.index("Showing things")
+            assert "Showing things" in _search_nixdev("how to", 5)
+            # a two-letter term must not match inside a longer word ("to" in "tool")
+            assert "No nix.dev documentation" in _search_nixdev("ol", 5)

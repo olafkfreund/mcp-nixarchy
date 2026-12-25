@@ -204,6 +204,17 @@ def _search_noogle(query: str, limit: int) -> str:
             if score > 0:
                 matches.append((score, path, doc))
 
+        words = query_lower.split()
+        if not matches and len(words) > 1:
+            for doc in data:
+                path = _get_noogle_function_path(doc)
+                if all(w in path.lower() for w in words):
+                    matches.append((30, path, doc))
+                    continue
+                text = " ".join([path, *_get_noogle_aliases(doc), _get_noogle_description(doc)]).lower()
+                if all(w in text for w in words):
+                    matches.append((10, path, doc))
+
         if not matches:
             return f"No Noogle functions found matching '{query}'"
 

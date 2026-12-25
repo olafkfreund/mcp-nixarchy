@@ -64,6 +64,17 @@ class TestScoreOptionMatch:
     def test_description_match_scores_lowest(self):
         assert score_option_match("services.syncthing.enable", "Whether to enable Git hooks.", "git hooks") == 20
 
+    def test_several_words_match_path_segments_in_any_order(self):
+        option = "system.defaults.dock.autohide"
+        assert score_option_match(option, "", "dock autohide") == 54
+        assert score_option_match(option, "", "autohide dock") == 54
+        # every word inside the name, but not as whole segments
+        assert score_option_match("system.defaults.dock.autohide-delay", "", "dock autohide") == 50
+
+    def test_several_words_across_name_and_description_score_lowest(self):
+        assert score_option_match("programs.git.signing.key", "The default GPG key.", "git gpg") == 10
+        assert score_option_match("programs.git.signing.key", "The default GPG key.", "git gpg firefox") == 0
+
     def test_no_match_scores_zero(self):
         assert score_option_match("programs.firefox.enable", "Browser.", "git") == 0
 

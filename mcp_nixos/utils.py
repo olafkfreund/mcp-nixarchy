@@ -78,7 +78,10 @@ def score_option_match(name: str, description: str, query: str) -> int:
 
     Tiers: exact path (100), leading path prefix (80), complete dot-separated
     path segment(s) (70 minus the segment position, floored at 62), name
-    substring (60), description substring (20). The segment tier ranks
+    substring (60), description substring (20). A query of several words also
+    matches word by word, in any order: every word a path segment (58 minus the
+    path depth, floored at 51), every word in the name (50), every word in the
+    name or description (10). The segment tier ranks
     ``programs.git.enable`` above ``programs.bun.enableGitIntegration`` for
     the query ``git``, and the position penalty ranks it above deeper segment
     matches such as ``programs.difftastic.git.enable``.
@@ -101,8 +104,18 @@ def score_option_match(name: str, description: str, query: str) -> int:
 
     if query_cf in name_cf:
         return 60
-    if query_cf in description.casefold():
+
+    words = query_cf.split()
+    if len(words) > 1:
+        if all(w in name_parts for w in words):
+            return max(58 - len(name_parts), 51)
+        if all(w in name_cf for w in words):
+            return 50
+    description_cf = description.casefold()
+    if query_cf in description_cf:
         return 20
+    if len(words) > 1 and all(w in name_cf or w in description_cf for w in words):
+        return 10
     return 0
 
 
