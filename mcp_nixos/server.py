@@ -83,6 +83,7 @@ from .sources import (
     _fetch_nixhub_resolve_sync,
     _fetch_nixhub_search,
     _flake_inputs_list,
+    _flake_inputs_lock,
     _flake_inputs_ls,
     _flake_inputs_read,
     _format_nixvim_option,
@@ -275,7 +276,7 @@ async def nix(
         str,
         "Sub-type of query. For source=nixos with action=search, one of: "
         "packages, options, programs, flakes. For source=nixos with action=info, one of: "
-        "package, option. For flake-inputs, one of: list, ls, read. For store, one of: "
+        "package, option. For flake-inputs, one of: list, lock, ls, read. For store, one of: "
         "ls, read. Ignored by most other sources.",
     ] = "packages",
     channel: Annotated[
@@ -326,6 +327,7 @@ async def nix(
       "search nix.dev docs"               → {"action": "search", "query": "X", "source": "nix-dev"}
       "read a nix.dev page"               → {"action": "info", "query": "tutorials/nix-language", "source": "nix-dev"}
       "list inputs of current flake"      → {"action": "flake-inputs"}
+      "which commit is an input locked to" → {"action": "flake-inputs", "type": "lock"}
       "ls inside flake input X"           → {"action": "flake-inputs", "type": "ls", "query": "X"}
       "read /nix/store/... file"          → {"action": "store", "type": "read", "query": "/nix/store/..."}
       "ls /nix/store/... dir"             → {"action": "store", "type": "ls",   "query": "/nix/store/..."}
@@ -555,12 +557,14 @@ async def _run_action(
 
         # Validate type parameter for flake-inputs
         # Note: "packages" is accepted as alias for "list" (default type parameter)
-        if type not in ["list", "ls", "read", "packages"]:
-            return error("Type must be one of: list, ls, read for flake-inputs")
+        if type not in ["list", "lock", "ls", "read", "packages"]:
+            return error("Type must be one of: list, lock, ls, read for flake-inputs")
 
         # Route to appropriate function
         if type == "list" or type == "packages":
             return await _flake_inputs_list(flake_dir)
+        elif type == "lock":
+            return await _flake_inputs_lock(flake_dir)
         elif type == "ls":
             if not query:
                 return error("Query required for ls (input name or input:path)")
@@ -570,7 +574,7 @@ async def _run_action(
                 return error("Query required for read (input:path format)")
             return await _flake_inputs_read(flake_dir, query, line_limit)
         else:
-            return error("Type must be one of: list, ls, read for flake-inputs")
+            return error("Type must be one of: list, lock, ls, read for flake-inputs")
 
     elif action == "cache":
         if not query:
@@ -886,6 +890,7 @@ __all__ = [
     # Flake inputs functions
     "_run_nix_command",
     "_flake_inputs_list",
+    "_flake_inputs_lock",
     "_flake_inputs_ls",
     "_flake_inputs_read",
     # Store functions

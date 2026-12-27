@@ -24,6 +24,7 @@ from .darwin import (
 from .flake_inputs import (
     _check_nix_available,
     _flake_inputs_list,
+    _flake_inputs_lock,
     _flake_inputs_ls,
     _flake_inputs_read,
     _run_nix_command,
@@ -196,6 +197,7 @@ __all__ = [
     "_check_nix_available",
     "_run_nix_command",
     "_flake_inputs_list",
+    "_flake_inputs_lock",
     "_flake_inputs_ls",
     "_flake_inputs_read",
     # Store

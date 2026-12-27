@@ -21,7 +21,7 @@ Two tools, to keep the context cost small.
 | `search` / `info` / `stats` | Search, inspect, or count packages, options and docs |
 | `browse` | Walk option prefixes (Home Manager, darwin, Nixvim, NVF, nixarchy, Noogle) |
 | `channels` | List NixOS channels |
-| `flake-inputs` | List, `ls` or `read` the inputs of a local flake |
+| `flake-inputs` | List, `ls` or `read` the inputs of a local flake; `type="lock"` shows their address, commit and date without nix |
 | `cache` | Binary cache status for a package (`version` and `system` apply here) |
 | `store` | Read or list an explicit `/nix/store` path |
 
