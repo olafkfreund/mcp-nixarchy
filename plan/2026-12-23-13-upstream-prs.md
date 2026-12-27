@@ -263,10 +263,10 @@ States: not started, ready for owner, opened (link), accepted, rejected
 
 - PR 1: rejected (https://github.com/utensils/mcp-nixos/pull/234, closed 2026-12-24: the variable was removed on purpose in v1.0.0, its name can clash with other programs, and the search.nixos.org login would be sent to the custom address; a namespaced `MCP_NIXOS_*` option may be proposed in an issue)
 - PR 2: not started
-- PR 3: not started
+- PR 3: opened (https://github.com/utensils/mcp-nixos/pull/241, commit 7c25d04 on e100dba)
 - PR 4: not started
 - PR 5: not started
-- PR 6: opened (https://github.com/utensils/mcp-nixos/pull/238, commits 151c7c9, 66b203c and 7ebf02e on ec266c0)
+- PR 6: accepted (merged 2026-12-25, https://github.com/utensils/mcp-nixos/pull/238, commits 151c7c9, 66b203c and 7ebf02e on ec266c0)
 - PR 7: not started
 - PR 8: not started
 
@@ -290,6 +290,9 @@ One `- <n>:` line per step (command → result, with the branch commit), a
 - 6 owner: "do what is recommended and finish this.approved" on the fix diff, the new PR text and the reply to Copilot, 2026-12-25
 - 6: on 7ebf02e (Copilot asked to read the failed response in parts) peak memory with a 20 MB error body 25.5 MB → 0.4 MB; `pytest tests/ -m "not integration"` → 488 passed, 1 skipped; `pytest tests/ -m integration` → 78 passed; ruff check and mypy → exit 0
 - 6 owner: "yes approved and continue" on the 7ebf02e diff and the second reply to Copilot, 2026-12-25
+- 3 red: `pytest tests/test_main.py -k failed_count` without the fix → 3 failed, 2 passed (2026-12-25)
+- 3: `pytest tests/ -m "not integration"` on 080cd07 → 499 passed; live stats tests → 9 passed; ruff and mypy → exit 0. 7c25d04 changes one test value: 5 passed, and 1 failed with `raise_for_status()` removed
+- 3 owner: "yes to all approved" on the diff and PR text, 2026-12-26, and "go", 2026-12-27; the test value changed after that, from the Codex review
 
 ## Review triage
 
@@ -299,3 +302,5 @@ One `- <n>:` line per step (command → result, with the branch commit), a
 - codex-diff r1: not obtained for PR 1 (quota_exhausted, agent-mcp run 5a9159d6-b5e0-4fa3-9919-8e1581979482)
 - codex-diff r2: not obtained for PR 6 (quota_exhausted, agent-mcp run dee51ea9-34a3-457a-90f6-40940e98f47a)
 - codex-diff r3: not obtained for PR 6 (quota_exhausted, agent-mcp run 86e93262-4587-42b1-b86a-25e5f6676892)
+- codex-diff r4: 1 findings
+- codex-diff r4 F1 PR 3: the HTTP-error test passes without `raise_for_status()` because its body has no count => fixed in 7c25d04
