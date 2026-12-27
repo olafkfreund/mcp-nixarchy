@@ -201,13 +201,20 @@ step 3. After the release, pin nixarchy back to v5.0.0.
   `tests/test_main.py` are removed; `tests/test_http_session.py` covers each case.
 - Step 1: upstream's changelog entries for v3.2.1 and v3.2.2 are not copied. The
   merged commits are listed by the fork's own next release.
+- Step 2: at most 20 programs are listed, with the total. `coreutils` has 108.
 
 ## Evidence
 
 - 1: offline suite → 693 passed; live suite → 82 passed; ruff and mypy → exit 0; `nix build -L` → 690 passed, 3 skipped
 - 1: `git diff origin/main -- .github pyproject.toml` → empty
+- 2 red: `pytest tests/test_nixos_lookup.py` without the change → 4 failed, 25 passed
+- 2: offline suite → 697 passed; live suite → 82 passed, 1 skipped; ruff and mypy → exit 0; `nix build -L` → 694 passed, 3 skipped
+- 2: live `haskellPackages.paragon` → `Warning (broken): This package is broken.`; live `ripgrep` → no warning, with programs, outputs and source
 
 ## Review triage
 
 - codex-plan r1: not obtained (quota_exhausted, agent-mcp run 8ede496b-2d88-4604-ad6a-86cc588d9974)
 - codex-diff r1: 0 findings (step 1, agent-mcp run 5608b3d6-d981-4615-b30a-080e66bc6879)
+- agy-diff r1: not obtained (step 1, denied_actions, agent-mcp run 77fb6bc0-cb2b-43aa-8b93-91d528f1e5d6)
+- codex-diff r2: 1 findings (step 2, agent-mcp run db8f03b1-3f6b-4de1-bbb5-2708ec4bbdb4)
+- codex-diff r2 F1 the live ripgrep test pins values that nixpkgs can change => fixed, it checks only that the fields are there

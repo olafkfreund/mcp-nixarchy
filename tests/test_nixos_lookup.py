@@ -157,8 +157,63 @@ class TestInfoMisses:
         assert len(seen) == 3
 
 
+@pytest.mark.unit
+class TestInfoDetails:
+    @staticmethod
+    def _info(es, hit, kind="package"):
+        es[0].append(("", [hit]))
+        return _info_nixos("x", kind, "unstable").split("\n")
+
+    def test_problems_are_warnings(self, es):
+        hit = _pkg("x")
+        hit["_source"]["package_problems"] = [
+            {"kind": "broken", "message": "This package is broken.", "urls": []},
+            {"kind": "deprecated", "message": "Discontinued.\nUse `y` instead.\n", "urls": ["https://y.example/"]},
+            {"kind": "removal", "message": None, "urls": None},
+            {"kind": "maintainerless", "message": "No maintainer.", "urls": []},
+        ]
+        assert self._info(es, hit)[:5] == [
+            "Package: x",
+            "Warning (broken): This package is broken.",
+            "Warning (deprecated): Discontinued. Use `y` instead. https://y.example/",
+            "Warning (removal): no details given",
+            "Version: 1.0",
+        ]
+
+    def test_programs_outputs_and_source(self, es):
+        hit = _pkg("x", programs=[f"p{n}" for n in range(22)])
+        hit["_source"] |= {
+            "package_mainProgram": "p0",
+            "package_outputs": ["out", "man"],
+            "package_position": "pkgs/by-name/x/x/package.nix:68",
+        }
+        assert self._info(es, hit)[2:] == [
+            "Main program: p0",
+            f"Programs: {', '.join(f'p{n}' for n in range(20))} (first 20 of 22)",
+            "Outputs: out, man",
+            "Source: pkgs/by-name/x/x/package.nix:68",
+        ]
+
+    def test_empty_fields_print_nothing(self, es):
+        hit = _pkg("x")
+        hit["_source"] |= dict.fromkeys(
+            ("package_problems", "package_programs", "package_mainProgram", "package_outputs", "package_position")
+        )
+        assert self._info(es, hit) == ["Package: x", "Version: 1.0"]
+
+    def test_option_declaration(self, es):
+        hit = _opt("x")
+        hit["_source"]["option_source"] = "nixos/modules/programs/x.nix"
+        assert self._info(es, hit, "option")[-1] == "Declared in: nixos/modules/programs/x.nix"
+
+
 @pytest.mark.integration
 class TestLookupLive:
+    def test_package_details(self):
+        result = _info_nixos("ripgrep", "package", "unstable")
+        for field in ("Main program: ", "Programs: ", "Outputs: ", "Source: pkgs/"):  # the values change with nixpkgs
+            assert f"\n{field}" in result
+
     def test_python3_packages_alias(self):
         result = _info_nixos("python3Packages.requests", "package", "unstable")
         assert "is 'python3" in result
