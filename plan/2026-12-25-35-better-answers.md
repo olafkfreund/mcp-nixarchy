@@ -224,3 +224,7 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - agy-diff r1: not obtained (step 1, denied_actions, agent-mcp run 77fb6bc0-cb2b-43aa-8b93-91d528f1e5d6)
 - codex-diff r2: 1 findings (step 2, agent-mcp run db8f03b1-3f6b-4de1-bbb5-2708ec4bbdb4)
 - codex-diff r2 F1 the live ripgrep test pins values that nixpkgs can change => fixed, it checks only that the fields are there
+- codex-diff r3: 3 findings (step 3, agent-mcp run e63d810e-93b2-43ae-a28c-9ab87d411c00)
+- codex-diff r3 F1 a code block inside a list item loses its line breaks => fixed, with a test
+- codex-diff r3 F2 direct text inside a div or blockquote is dropped => fixed, with a test
+- codex-diff r3 F3 a `*` in a linked option name shows as `_` => fixed, with a test; all 294 links on the saved page match their heading

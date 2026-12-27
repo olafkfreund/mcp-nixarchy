@@ -531,8 +531,8 @@ class TestCompleteOptionDocs:
         assert fields["description"] == "Text."
 
     def test_empty_option_link_shows_the_option_name(self):
-        fields = _fields('<p>See <a href="#opt-accounts.contact.accounts._name_.local.path"></a>.</p>')
-        assert fields["description"] == "See accounts.contact.accounts.<name>.local.path."
+        fields = _fields('<p>See <a href="#opt-programs.neovim.plugins._.runtime._name_.source"></a>.</p>')
+        assert fields["description"] == "See programs.neovim.plugins.*.runtime.<name>.source."
 
     def test_option_names_have_straight_quotes(self):
         html = '<h2 id="opt-x"><a class="header" href="#opt-x">x.“com.apple.Safari”.y</a></h2><p>Text.</p>'
@@ -551,6 +551,11 @@ class TestCompleteOptionDocs:
                 "Wrapped Neovim.\n\nNote: Also checks.",
             ),
             ("<blockquote><p>A quote.</p></blockquote>", "A quote."),
+            ("<blockquote>Use <code>foo</code> only.</blockquote>", "Use foo only."),
+            (
+                "<ul><li><p>Unzip:</p><pre><code>unzip x\n# Unix\nchmod +x y\n</code></pre></li><li>two</li></ul>",
+                "- Unzip:\n\n  unzip x\n  # Unix\n  chmod +x y\n- two",
+            ),
             ("loose <code>a</code> text<ul><li>one</li></ul>", "loose a text\n\n- one"),
             (None, ""),
         ],

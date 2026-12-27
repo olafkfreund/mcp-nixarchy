@@ -2,6 +2,7 @@
 
 import os
 import re
+import textwrap
 from contextlib import suppress
 from datetime import UTC, datetime
 from http.cookiejar import DefaultCookiePolicy
@@ -213,10 +214,10 @@ _INLINE_SKIP_TAGS = frozenset({"script", "style", "template"})
 _INLINE_TEXT_TYPES = (NavigableString, CData)
 
 
-def _extract_inline_text(tag: Tag) -> str:
-    """Extract readable text without splitting inline tags like <code>."""
+def _extract_inline_text(source: Tag | list[PageElement]) -> str:
+    """Extract readable text of a tag or a run of nodes without splitting inline tags like <code>."""
     parts: list[str] = []
-    stack: list[PageElement | None] = list(reversed(tag.contents))
+    stack: list[PageElement | None] = list(reversed(source.contents if isinstance(source, Tag) else source))
     while stack:
         node = stack.pop()
         if node is None:
@@ -230,7 +231,7 @@ def _extract_inline_text(tag: Tag) -> str:
             href = str(node.get("href", "")) if node.name == "a" else ""
             if href.startswith("#opt-") and not node.get_text(strip=True):
                 # The page fills these links in later; the address holds the option name.
-                parts.append(href.removeprefix("#opt-").replace("_name_", "<name>"))
+                parts.append(re.sub(r"(?<![^.])_(?![^.])", "*", href[5:].replace("_name_", "<name>")))
             stack.extend(reversed(node.contents))
         elif type(node) in _INLINE_TEXT_TYPES:
             parts.append(str(node))
@@ -249,6 +250,13 @@ _ADMONITIONS = frozenset({"note", "tip", "important", "caution", "warning"})
 _STRAIGHT_QUOTES = str.maketrans("“”‘’", "\"\"''")
 
 
+def _extract_item_text(item: Tag) -> str:
+    """Extract a list item: one line, or indented lines when it contains a code block."""
+    if item.find("pre") is None:
+        return _extract_inline_text(item)
+    return textwrap.indent(_extract_blocks(item.contents), "  ").strip()
+
+
 def _extract_block_text(elem: Tag) -> str:
     """Extract one block element, keeping lists, code and cautions readable."""
     if elem.name == "pre":
@@ -258,26 +266,35 @@ def _extract_block_text(elem: Tag) -> str:
         for dt in elem.find_all("dt", recursive=False):
             term = _extract_inline_text(dt)
             dd = dt.find_next_sibling("dd")
-            detail = _extract_inline_text(dd) if isinstance(dd, Tag) else ""
+            detail = _extract_item_text(dd) if isinstance(dd, Tag) else ""
             if term and detail:
                 items.append(f"- {term}: {detail}")
             elif term:
                 items.append(f"- {term}")
         return "\n".join(items)
     if elem.name in {"ul", "ol"}:
-        return "\n".join(
-            f"- {text}" for li in elem.find_all("li", recursive=False) if (text := _extract_inline_text(li))
-        )
+        return "\n".join(f"- {text}" for li in elem.find_all("li", recursive=False) if (text := _extract_item_text(li)))
     if elem.name in _BLOCK_CONTAINERS:
         kind = next((c for c in elem.get("class") or [] if c in _ADMONITIONS), "")
-        children = [child for child in elem.children if isinstance(child, Tag)]
-        if kind and children and children[0].name == "h3":
-            del children[0]
-        text = "\n\n".join(part for child in children if (part := _extract_block_text(child)))
+        text = _extract_blocks([n for n in elem.contents if not (kind and isinstance(n, Tag) and n.name == "h3")])
         if not kind and (marker := re.match(r"\[!(\w+)\]\s*", text)):
             kind, text = marker[1], text[marker.end() :]
         return f"{kind.capitalize()}: {text}" if kind and text else text
     return _extract_inline_text(elem)
+
+
+def _extract_blocks(nodes: list[PageElement]) -> str:
+    """Extract block elements and the loose text between them, in document order."""
+    parts: list[str] = []
+    loose: list[PageElement] = []
+    for node in nodes:
+        if isinstance(node, Tag) and node.name in _BLOCK_TAGS:
+            parts += [_extract_inline_text(loose), _extract_block_text(node)]
+            loose = []
+        else:
+            loose.append(node)
+    parts.append(_extract_inline_text(loose))
+    return "\n\n".join(part for part in parts if part)
 
 
 def html_to_text(html: str | None) -> str:
@@ -285,19 +302,10 @@ def html_to_text(html: str | None) -> str:
     if not html:
         return ""
     soup = BeautifulSoup(html, "html.parser")
-    if not any(isinstance(node, Tag) and node.name in _BLOCK_TAGS for node in soup.contents):
-        # Outside <pre> the parser drops the indentation of code.
-        return _extract_code_block_text(BeautifulSoup(f"<pre>{html}</pre>", "html.parser")).strip()
-    parts: list[str] = []
-    loose = soup.new_tag("span")  # text between the blocks
-    for node in list(soup.contents):
-        if isinstance(node, Tag) and node.name in _BLOCK_TAGS:
-            parts += [_extract_inline_text(loose), _extract_block_text(node)]
-            loose = soup.new_tag("span")
-        else:
-            loose.append(node)
-    parts.append(_extract_inline_text(loose))
-    return "\n\n".join(part for part in parts if part)
+    if any(isinstance(node, Tag) and node.name in _BLOCK_TAGS for node in soup.contents):
+        return _extract_blocks(soup.contents)
+    # Outside <pre> the parser drops the indentation of code.
+    return _extract_code_block_text(BeautifulSoup(f"<pre>{html}</pre>", "html.parser")).strip()
 
 
 def _extract_option_fields(elements: list[Tag]) -> dict[str, str]:
