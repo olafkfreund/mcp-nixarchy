@@ -235,6 +235,8 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - 6: offline suite → 812 passed; ruff and mypy → exit 0; live `flake-inputs` with type `lock` on this repository → 4 inputs with address, commit and date; the tests fail if nix is started
 - 7 red: `pytest tests/test_cache_store_path.py` without the change → 9 failed
 - 7: offline suite → 821 passed; ruff and mypy → exit 0; live: a ripgrep path → CACHED with sizes, the same path with another hash → NOT CACHED
+- 8 red: `pytest tests/test_nixarchy.py -k DocsSearchWords` without the change → 3 failed, 8 passed (the 8 guard terms with symbols)
+- 8: offline suite → 842 passed; ruff and mypy → exit 0; live: `steam controller` finds the gaming page first
 
 ## Review triage
 
@@ -268,3 +270,5 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - codex-diff r6 F6 the host of a self-managed forge is missing => fixed, with a test
 - codex-diff r7: 1 findings (step 7, agent-mcp run 74f7d460-c807-4535-8901-45556e4df54e)
 - codex-diff r7 F1 [blocker] a cached hash with a mistyped name is reported as cached => fixed, the name in the cache answer is compared, with a test
+- codex-diff r8: 1 findings (step 8, agent-mcp run 1bfbba1c-b6ec-4371-aa99-50927dbe8a6e)
+- codex-diff r8 F1 a repeated search word no longer counts twice => fixed, with a test

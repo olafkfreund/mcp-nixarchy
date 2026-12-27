@@ -1,6 +1,7 @@
 """Tests for the nixarchy options and manual sources."""
 
 import json
+import re
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from threading import Barrier, Event
@@ -197,6 +198,47 @@ def docs_dir(tmp_path, monkeypatch):
     nixarchy_docs_cache.__init__()
     yield tmp_path / "docs"
     nixarchy_docs_cache.__init__()
+
+
+@pytest.mark.unit
+class TestDocsSearchWords:
+    """Terms match where a word begins; a page with every term comes first."""
+
+    @pytest.fixture
+    def search(self, docs_dir):
+        def run(query: str, **pages: str) -> list[str]:
+            for name, text in pages.items():
+                (docs_dir / "manual" / f"{name}.md").write_text(text)
+            nixarchy_docs_cache.__init__()
+            return re.findall(r"^\* (\S+) —", _search_nixarchy_docs(query, 20), re.MULTILINE)
+
+        return run
+
+    def test_a_term_inside_a_word_is_no_match(self, search):
+        assert search("ape", tape="# Tape\ntape shape", apes="# Zoo\nTwo apes.") == ["apes"]
+
+    def test_a_page_with_every_term_comes_first(self, search):
+        pages = {"many": "# Steam Steam\n" + "steam " * 50, "both": "# Other\nsteam controller"}
+        assert search("steam controller", **pages)[:2] == ["both", "many"]
+
+    @pytest.mark.parametrize(
+        "term", ["home-manager", "C++", ".config", "--flake", "(beta)", "programs.nixarchy", "$HOME"]
+    )
+    def test_terms_with_symbols(self, search, term):
+        assert search(term, page=f"# Page\nabout {term} here") == ["page"]
+        assert search(term, page=f"# Page\nsee `{term}`") == ["page"]
+
+    def test_a_repeated_term_counts_twice(self, search):
+        pages = {"a": "# A\nsteam " + "controller " * 4, "b": "# B\n" + "steam " * 3 + "controller"}
+        assert search("steam steam controller", **pages)[:2] == ["b", "a"]
+
+    def test_a_word_after_a_symbol_or_underscore(self, search):
+        assert search("manager", page="# Page\nhome-manager") == ["page"]
+        assert search("allow", page="# Page\nMCP_ALLOW_X") == ["page"]
+
+    def test_the_excerpt_shows_the_match(self, search):
+        search("ape", page="# Page\ntape " + "x " * 300 + "ape found")
+        assert "ape found" in _search_nixarchy_docs("ape", 5)
 
 
 @pytest.mark.unit
