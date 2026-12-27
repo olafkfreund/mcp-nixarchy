@@ -424,6 +424,16 @@ def _similar_names(name: str, info_type: str, index: str) -> list[str]:
     return [n for h in es_query(index, q, 5) if (n := h.get("_source", {}).get(field))]
 
 
+def _package_warnings(src: dict[str, Any]) -> list[str]:
+    """One line per problem that should stop a caller from recommending the package."""
+    warnings = []
+    for problem in src.get("package_problems") or []:
+        if problem.get("kind") in ("broken", "deprecated", "removal"):
+            parts = [*(problem.get("message") or "no details given").split(), *(problem.get("urls") or [])]
+            warnings.append(f"Warning ({problem['kind']}): {' '.join(parts)}")
+    return warnings
+
+
 def _info_nixos(name: str, info_type: str, channel: str) -> str:
     """Get detailed info for a NixOS package or option."""
     channels = get_channels()
@@ -527,6 +537,7 @@ def _info_nixos(name: str, info_type: str, channel: str) -> str:
             info = [*notes, f"Package: {pname}"]
             if attr_name and attr_name != pname:
                 info.append(f"Attribute: {attr_name}")
+            info += _package_warnings(src)
             info.append(f"Version: {src.get('package_pversion', '')}")
             desc = src.get("package_description", "")
             if desc:
@@ -539,6 +550,15 @@ def _info_nixos(name: str, info_type: str, channel: str) -> str:
             licenses = src.get("package_license_set", [])
             if licenses:
                 info.append(f"License: {', '.join(licenses)}")
+            if main_program := src.get("package_mainProgram"):
+                info.append(f"Main program: {main_program}")
+            if programs := src.get("package_programs"):
+                more = f" (first 20 of {len(programs)})" if len(programs) > 20 else ""
+                info.append(f"Programs: {', '.join(programs[:20])}{more}")
+            if outputs := src.get("package_outputs"):
+                info.append(f"Outputs: {', '.join(outputs)}")
+            if position := src.get("package_position"):
+                info.append(f"Source: {position}")
             if matched_via == "pname" and len(pname_candidates) > 1:
                 # Flag ambiguity explicitly so callers don't silently act on the wrong
                 # package. Name the alternatives so the caller can retry with the exact
@@ -586,6 +606,8 @@ def _info_nixos(name: str, info_type: str, channel: str) -> str:
             example = src.get("option_example", "")
             if example:
                 info.append(f"Example: {example}")
+            if declared := src.get("option_source"):
+                info.append(f"Declared in: {declared}")
             return "\n".join(info)
     except Exception as e:
         return error(str(e))
