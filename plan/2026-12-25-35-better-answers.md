@@ -233,6 +233,8 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - 5: offline suite → 795 passed; ruff and mypy → exit 0; live `NVIDIA#Configuring` → the section with its `configuration.nix` example
 - 6 red: `pytest tests/test_flake_inputs.py -k LockOverview` without the change → 14 failed
 - 6: offline suite → 812 passed; ruff and mypy → exit 0; live `flake-inputs` with type `lock` on this repository → 4 inputs with address, commit and date; the tests fail if nix is started
+- 7 red: `pytest tests/test_cache_store_path.py` without the change → 9 failed
+- 7: offline suite → 821 passed; ruff and mypy → exit 0; live: a ripgrep path → CACHED with sizes, the same path with another hash → NOT CACHED
 
 ## Review triage
 
@@ -264,3 +266,5 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - codex-diff r6 F4 [blocker] one huge entry can be repeated a thousand times => fixed, each line is cut at 300 characters, with a test
 - codex-diff r6 F5 a `type` that is a list breaks the whole overview => fixed, with a test
 - codex-diff r6 F6 the host of a self-managed forge is missing => fixed, with a test
+- codex-diff r7: 1 findings (step 7, agent-mcp run 74f7d460-c807-4535-8901-45556e4df54e)
+- codex-diff r7 F1 [blocker] a cached hash with a mistyped name is reported as cached => fixed, the name in the cache answer is compared, with a test
