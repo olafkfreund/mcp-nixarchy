@@ -222,6 +222,7 @@ const nixToolDescription = [
 	'  Read a nix.dev page:      {"action": "info", "query": "tutorials/nix-language", "source": "nix-dev"}',
 	'  List channels:            {"action": "channels"}',
 	'  Check binary cache:       {"action": "cache", "query": "firefox"}',
+	'  Check one store path:     {"action": "cache", "query": "/nix/store/<hash>-<name>"}',
 	'  List a store directory:   {"action": "store", "type": "ls", "query": "/nix/store/abc...-foo"}',
 	'  Read a store file:        {"action": "store", "type": "read", "query": "/nix/store/abc...-foo/bin/foo"}',
 	"",

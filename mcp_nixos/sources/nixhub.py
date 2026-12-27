@@ -9,7 +9,7 @@ import requests
 
 from .. import __version__
 from ..config import CACHE_NIXOS_ORG, NIXHUB_API
-from ..utils import HTTP, NarInfo, _format_size, _parse_narinfo, error
+from ..utils import _STORE_OBJECT_RE, HTTP, NarInfo, _format_size, _parse_narinfo, error
 
 
 def _check_system_cache(sys_info: dict[str, str]) -> list[str]:
@@ -116,7 +116,15 @@ async def _check_binary_cache(name: str, version: str = "latest", system: str = 
     Uses NixHub resolve API to get store paths, then checks cache.nixos.org.
     All blocking HTTP requests are executed in a thread pool to avoid blocking the event loop.
     Per-system cache checks run concurrently for better performance.
+    A /nix/store path is looked up as it is; it need not exist on this machine.
     """
+    if name.startswith("/nix/store/"):
+        if not (match := _STORE_OBJECT_RE.fullmatch(name)):
+            return error("Not a store path. Expected /nix/store/<hash>-<name>")
+        store_path = name.removesuffix(match[1] or "")
+        lines = await asyncio.to_thread(_check_system_cache, {"store_path": store_path})
+        return "\n".join(["Binary Cache Status:", "", *lines[1:]]).strip()  # lines[0] names a system
+
     headers = {"Accept": "application/json", "User-Agent": f"mcp-nixarchy/{__version__}"}
 
     # Resolve package to get store paths via NixHub (in thread pool)

@@ -82,6 +82,7 @@ When you already have a `/nix/store/<hash>-<name>` path (from `flake-inputs`, `n
 
 ```json
 {"action": "cache", "query": "hello", "system": "x86_64-linux"}
+{"action": "cache", "query": "/nix/store/<hash>-<name>"}
 ```
 
 Omit `"system"` to check all supported architectures concurrently, and omit `"version"` to check the latest version indexed by NixHub.

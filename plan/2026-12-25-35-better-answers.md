@@ -233,6 +233,8 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - 5: offline suite → 795 passed; ruff and mypy → exit 0; live `NVIDIA#Configuring` → the section with its `configuration.nix` example
 - 6 red: `pytest tests/test_flake_inputs.py -k LockOverview` without the change → 14 failed
 - 6: offline suite → 812 passed; ruff and mypy → exit 0; live `flake-inputs` with type `lock` on this repository → 4 inputs with address, commit and date; the tests fail if nix is started
+- 7 red: `pytest tests/test_cache_store_path.py` without the change → 9 failed
+- 7: offline suite → 821 passed; ruff and mypy → exit 0; live: a ripgrep path → CACHED with sizes, the same path with another hash → NOT CACHED
 
 ## Review triage
 
