@@ -1,5 +1,7 @@
 """nixarchy options and manual sources."""
 
+import re
+
 from ..caches import nixarchy_docs_cache, nixarchy_options_cache
 from ..config import DEFAULT_LINE_LIMIT
 from ..utils import error
@@ -21,28 +23,33 @@ def _stats_nixarchy_options() -> str:
     return _stats_html_options(nixarchy_options_cache)
 
 
+def _term_pattern(term: str) -> re.Pattern[str]:
+    """Match a term where a word begins. A term that starts with a symbol, such as `--flake`, matches anywhere."""
+    return re.compile((r"(?<![^\W_])" if term[0].isalnum() else "") + re.escape(term))
+
+
 def _search_nixarchy_docs(query: str, limit: int) -> str:
-    """Search the nixarchy manual; title hits weigh five times a body hit."""
+    """Search the nixarchy manual: pages with every term first; title hits weigh five times a body hit."""
     try:
         pages, warning = nixarchy_docs_cache.get_pages()
         note = f"\n\n{warning}" if warning else ""
-        terms = query.casefold().split()
+        terms = [_term_pattern(t) for t in dict.fromkeys(query.casefold().split())]
         scored = []
         for page_id, (title, body) in pages.items():
             title_cf, body_cf = title.casefold(), body.casefold()
-            score = sum(5 * title_cf.count(t) + body_cf.count(t) for t in terms)
-            if score:
-                scored.append((score, page_id))
-        scored.sort(key=lambda m: (-m[0], m[1]))
+            scores = [5 * len(t.findall(title_cf)) + len(t.findall(body_cf)) for t in terms]
+            if any(scores):
+                scored.append((not all(scores), -sum(scores), page_id))
+        scored.sort()
         if not scored:
             return f"No nixarchy manual pages found matching '{query}'{note}"
 
         results = [f"Found {min(len(scored), limit)} nixarchy manual pages matching '{query}':", ""]
         results.append(f"Source: {nixarchy_docs_cache.origin}\n")
-        for _score, page_id in scored[:limit]:
+        for _partial, _score, page_id in scored[:limit]:
             title, body = pages[page_id]
             flat = " ".join(body.split())
-            hit = min((i for i in (flat.casefold().find(t) for t in terms) if i >= 0), default=0)
+            hit = min((m.start() for t in terms if (m := t.search(flat.casefold()))), default=0)
             start = max(0, hit - 100)
             results.append(f"* {page_id} — {title}")
             results.append(f"  ...{flat[start : start + 200]}...")
