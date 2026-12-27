@@ -33,7 +33,7 @@ Two tools, to keep the context cost small.
 | `nixarchy` | nixarchy module options (`programs.nixarchy.*`) |
 | `nixarchy-docs` | The nixarchy manual (markdown pages and `llms.txt`) |
 | `flakes`, `flakehub` | Flake search (search.nixos.org, flakehub.com) |
-| `noogle`, `wiki`, `nix-dev` | Nix functions, NixOS Wiki, nix.dev |
+| `noogle`, `wiki`, `nix-dev` | Nix functions, NixOS Wiki (`info` with `Page#Section` reads one section), nix.dev |
 | `nixhub` | Package metadata and store paths |
 
 **`nix_versions(package, version, limit)`** gives package version history with nixpkgs commits (NixHub).

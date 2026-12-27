@@ -212,6 +212,9 @@ step 3. After the release, pin nixarchy back to v5.0.0.
   list every server and have no such entry.
 - Step 4: an older live test sent 507 characters and expected them to be cut to
   200. It now sends 407, because more than 500 are refused.
+- Step 5: a section that is cut at the limit names its subsections. Similar titles
+  come from titles with the same first four letters, because the wiki's own search
+  returns nothing for a typo.
 
 ## Evidence
 
@@ -226,6 +229,8 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - 4 red: `pytest tests/test_forgiving_input.py` without the change → 51 failed, 16 passed; the NVF placeholder test → 1 failed
 - 4: offline suite → 779 passed; live suite → 82 passed, 1 skipped (GitHub rate limit); ruff and mypy → exit 0; `nix build -L` → 776 passed, 3 skipped
 - 4: every step 4 call from the table in Why, run live → found, or a list of real names for `plugins.lsp.servers.<name>.enable`
+- 5 red: `pytest tests/test_wiki_sections.py` without the change → no test passed
+- 5: offline suite → 795 passed; ruff and mypy → exit 0; live `NVIDIA#Configuring` → the section with its `configuration.nix` example
 
 ## Review triage
 

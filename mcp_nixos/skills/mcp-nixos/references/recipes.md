@@ -57,6 +57,7 @@ Omit `query` to list top-level categories with counts, then drill in:
 ```json
 {"action": "search", "source": "wiki", "query": "nvidia prime"}
 {"action": "info", "source": "wiki", "query": "NVIDIA"}
+{"action": "info", "source": "wiki", "query": "NVIDIA#Configuring"}
 ```
 
 ## 7. Inspect Locked Flake Inputs & Explicit `/nix/store` Paths

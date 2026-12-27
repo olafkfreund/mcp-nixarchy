@@ -322,6 +322,7 @@ async def nix(
       "browse hm option tree under P"     → {"action": "browse", "query": "P", "source": "home-manager"}
       "does X have a binary cache?"       → {"action": "cache", "query": "X"}
       "search the NixOS wiki for X"       → {"action": "search", "query": "X", "source": "wiki"}
+      "read one section of a wiki page"   → {"action": "info", "query": "NVIDIA#Configuring", "source": "wiki"}
       "search nix.dev docs"               → {"action": "search", "query": "X", "source": "nix-dev"}
       "read a nix.dev page"               → {"action": "info", "query": "tutorials/nix-language", "source": "nix-dev"}
       "list inputs of current flake"      → {"action": "flake-inputs"}

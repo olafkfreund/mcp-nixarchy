@@ -1,14 +1,17 @@
 """NixOS Wiki source (wiki.nixos.org)."""
 
+import difflib
 import html as html_lib
 import re
+from itertools import takewhile
+from typing import Any
 from urllib.parse import quote
 
 import requests
 from bs4 import BeautifulSoup
 
 from ..config import WIKI_API
-from ..utils import HTTP, error
+from ..utils import HTTP, error, html_to_text, strip_html
 
 # Language codes used by MediaWiki's Translate extension for `/<lang>` subpages
 # (e.g. `Flakes/zh`, `Flakes/fr`, `Flakes/en`). Filtering these out prevents a
@@ -215,63 +218,119 @@ _WIKI_NOT_FOUND_CODES = {"missingtitle", "invalidtitle", "nosuchsection"}
 _WIKI_EXTRACT_LIMIT = 1500
 
 
-def _wiki_html_to_text(html: str) -> str:
-    """Flatten the rendered intro section to plain text, dropping page chrome."""
+def _wiki_html_to_text(html: str, keep_blocks: bool = False) -> str:
+    """Turn a rendered section into plain text without page chrome: on one line, or with paragraphs and code."""
     soup = BeautifulSoup(html, "html.parser")
     for selector in _WIKI_CHROME_SELECTORS:
         for node in soup.select(selector):
             node.decompose()
+    if keep_blocks:
+        return html_to_text(_WIKI_TRANSLATE_MARKUP.sub("", str(soup)))
     text = _WIKI_TRANSLATE_MARKUP.sub(" ", soup.get_text(" "))
     text = " ".join(text.split())
     return _WIKI_SPACE_BEFORE_PUNCT.sub(r"\1", text)
 
 
-def _info_wiki(title: str) -> str:
-    """Get the intro section of a wiki page as plain text.
+def _wiki_parse(page: str, prop: str, **extra: str) -> dict[str, Any]:
+    """Call the wiki's `action=parse` and return the raw answer, which may hold an `error`."""
+    params = {"action": "parse", "page": page, "prop": prop, "redirects": "1", "format": "json", **extra}
+    resp = HTTP.get(WIKI_API, params=params, timeout=15)
+    resp.raise_for_status()
+    data: dict[str, Any] = resp.json()
+    return data
 
-    wiki.nixos.org does not install MediaWiki's TextExtracts extension, so the
-    `prop=extracts` query this used to make was silently ignored (it came back
-    as an API *warning*, not an error) and every page degraded to title + URL.
-    `action=parse` on section 0 is available on every MediaWiki, so render the
-    intro and strip it to text instead.
-    """
+
+def _wiki_sections(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The sections in a `prop=tocdata` answer, with plain names. Transcluded ones cannot be read by number."""
+    sections = (data.get("parse", {}).get("tocdata") or {}).get("sections") or []
+    return [{**s, "line": strip_html(s["line"])} for s in sections if str(s.get("index", "")).isdigit()]
+
+
+def _section_lines(sections: list[dict[str, Any]]) -> list[str]:
+    top = min((s["tocLevel"] for s in sections), default=1)
+    return [f"{'  ' * (s['tocLevel'] - top)}{s['index']}. {s['line']}" for s in sections]
+
+
+def _similar_wiki_titles(title: str) -> list[str]:
+    """Titles that start like the asked one and are close to it; the wiki's own search finds no typos."""
+    params: dict[str, str | int] = {
+        "action": "opensearch",
+        "search": title[:4],
+        "limit": 50,
+        "redirects": "resolve",
+        "format": "json",
+    }
     try:
-        params = {
-            "action": "parse",
-            "page": title,
-            "prop": "text",
-            "section": "0",
-            "redirects": "1",
-            "disabletoc": "1",
-            "disablelimitreport": "1",
-            "disableeditsection": "1",
-            "format": "json",
-        }
         resp = HTTP.get(WIKI_API, params=params, timeout=15)
         resp.raise_for_status()
-        data = resp.json()
+        titles = {t.casefold(): t for t in resp.json()[1] if not _is_translated_subpage(t)}
+    except (requests.RequestException, ValueError, LookupError):
+        return []  # the page is still "not found"
+    return [titles[t] for t in difflib.get_close_matches(title.casefold(), titles, 5, 0.6)]
 
+
+def _info_wiki(query: str) -> str:
+    """Get the intro and section list of a wiki page, or one section with `Page#Section`.
+
+    wiki.nixos.org does not install MediaWiki's TextExtracts extension, so
+    render the section with `action=parse` and strip it to text.
+    """
+    title, _, wanted = (part.strip() for part in query.partition("#"))
+    try:
+        contents = _wiki_parse(title, "tocdata")
+        if "error" in contents:
+            code = str(contents["error"].get("code", ""))
+            if code not in _WIKI_NOT_FOUND_CODES:
+                return error(f"Wiki API error: {contents['error'].get('info', code)}", "API_ERROR")
+            similar = _similar_wiki_titles(title)
+            hint = f". Similar: {', '.join(similar)}" if similar else ""
+            return error(f"Wiki page '{title}' not found{hint}", "NOT_FOUND")
+
+        page_title = contents.get("parse", {}).get("title", title)
+        sections = _wiki_sections(contents)
+        position = -1
+        if wanted:
+            name = wanted.casefold().replace("_", " ")
+            keys = [(s["index"], s["line"].casefold(), s["anchor"].casefold().replace("_", " ")) for s in sections]
+            position = next((i for i, key in enumerate(keys) if name in key), -1)
+            if position < 0:
+                available = "\n".join(_section_lines(sections))
+                return error(
+                    f"Section '{wanted}' not found on wiki page '{page_title}'. Sections:\n{available}", "NOT_FOUND"
+                )
+
+        section = sections[position] if wanted else None
+        data = _wiki_parse(
+            title,
+            "text",
+            section=section["index"] if section else "0",
+            disabletoc="1",
+            disablelimitreport="1",
+            disableeditsection="1",
+        )
         if "error" in data:
-            code = str(data["error"].get("code", ""))
-            if code in _WIKI_NOT_FOUND_CODES:
-                return error(f"Wiki page '{title}' not found", "NOT_FOUND")
-            return error(f"Wiki API error: {data['error'].get('info', code)}", "API_ERROR")
+            return error(f"Wiki API error: {data['error'].get('info', '')}", "API_ERROR")
+        page_html = data.get("parse", {}).get("text", {}).get("*", "")
+        extract = _wiki_html_to_text(page_html, keep_blocks=section is not None)
+        cut = len(extract) > _WIKI_EXTRACT_LIMIT
+        if cut:
+            extract = extract[:_WIKI_EXTRACT_LIMIT] + "..."
 
-        parsed = data.get("parse", {})
-        page_title = parsed.get("title", title)
-        extract = _wiki_html_to_text(parsed.get("text", {}).get("*", ""))
+        url = f"https://wiki.nixos.org/wiki/{quote(page_title.replace(' ', '_'), safe='')}"
+        if section:
+            results = [f"Wiki: {page_title}", f"URL: {url}#{quote(section['anchor'])}", "", extract]
+            below = list(takewhile(lambda s: s["tocLevel"] > section["tocLevel"], sections[position + 1 :]))
+            if cut and below:
+                results += ["", "The section is longer. Its subsections:", *_section_lines(below)]
+            return "\n".join(results)
 
-        results = [
-            f"Wiki: {page_title}",
-            f"URL: https://wiki.nixos.org/wiki/{quote(page_title.replace(' ', '_'), safe='')}",
-            "",
-        ]
-
+        results = [f"Wiki: {page_title}", f"URL: {url}", ""]
         if extract:
-            if len(extract) > _WIKI_EXTRACT_LIMIT:
-                extract = extract[:_WIKI_EXTRACT_LIMIT] + "..."
             results.append(extract)
-
+        if sections:
+            example = sections[min(1, len(sections) - 1)]
+            hint = f"'{page_title}#{example['index']}' or '{page_title}#{example['line']}'"
+            results += ["", f"Sections (read one with {hint}):", *_section_lines(sections)]
         return "\n".join(results)
     except requests.Timeout:
         return error("Wiki API timed out", "TIMEOUT")
