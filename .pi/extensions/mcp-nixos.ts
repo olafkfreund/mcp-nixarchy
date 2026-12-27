@@ -217,6 +217,7 @@ const nixToolDescription = [
 	'  Inspect an NVF option:    {"action": "info", "query": "programs.nvf.vim.languages.nix.enable", "source": "nvf"}',
 	'  Browse NVF options:       {"action": "browse", "query": "vim.languages.nix", "source": "nvf"}',
 	'  Search the wiki:          {"action": "search", "query": "zfs", "source": "wiki"}',
+	'  Read a wiki section:      {"action": "info", "query": "NVIDIA#Configuring", "source": "wiki"}',
 	'  Search nix.dev docs:      {"action": "search", "query": "flakes", "source": "nix-dev"}',
 	'  Read a nix.dev page:      {"action": "info", "query": "tutorials/nix-language", "source": "nix-dev"}',
 	'  List channels:            {"action": "channels"}',

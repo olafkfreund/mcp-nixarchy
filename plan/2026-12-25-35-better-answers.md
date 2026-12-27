@@ -212,6 +212,9 @@ step 3. After the release, pin nixarchy back to v5.0.0.
   list every server and have no such entry.
 - Step 4: an older live test sent 507 characters and expected them to be cut to
   200. It now sends 407, because more than 500 are refused.
+- Step 5: a section that is cut at the limit names its subsections. Similar titles
+  come from titles with the same first four letters, because the wiki's own search
+  returns nothing for a typo.
 
 ## Evidence
 
@@ -226,6 +229,8 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - 4 red: `pytest tests/test_forgiving_input.py` without the change → 51 failed, 16 passed; the NVF placeholder test → 1 failed
 - 4: offline suite → 779 passed; live suite → 82 passed, 1 skipped (GitHub rate limit); ruff and mypy → exit 0; `nix build -L` → 776 passed, 3 skipped
 - 4: every step 4 call from the table in Why, run live → found, or a list of real names for `plugins.lsp.servers.<name>.enable`
+- 5 red: `pytest tests/test_wiki_sections.py` without the change → no test passed
+- 5: offline suite → 795 passed; ruff and mypy → exit 0; live `NVIDIA#Configuring` → the section with its `configuration.nix` example
 
 ## Review triage
 
@@ -244,3 +249,9 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - codex-diff r4 F3 no note when `unstable` is passed to a source without channels => declined, these docs follow the latest version, which is what `unstable` asks for
 - codex-diff r4 F4 `stats` with type=flakes says the channel was ignored although it is used => fixed, with a test
 - codex-diff r4 F5 trailing spaces in `flake-inputs` and `store` paths are cut => fixed, with a test
+- codex-diff r5: 5 findings (step 5, agent-mcp run e6ed30d3-a5a7-4da6-bcec-01987de18fc9)
+- codex-diff r5 F1 indented wiki text (`dd` without `dt`) is dropped => fixed, with a test
+- codex-diff r5 F2 an edit between the two requests can shift the section number => declined, the window is under a second and the next call is right again
+- codex-diff r5 F3 a heading that is a number wins over the listed number => fixed, with a test
+- codex-diff r5 F4 headings from templates are missing in the list => fixed, listed without a number, with a test
+- codex-diff r5 F5 escaped translation markers stay in section text => fixed, with a test

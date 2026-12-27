@@ -263,14 +263,17 @@ def _extract_block_text(elem: Tag) -> str:
         return _extract_code_block_text(elem)
     if elem.name == "dl":
         items: list[str] = []
-        for dt in elem.find_all("dt", recursive=False):
-            term = _extract_inline_text(dt)
-            dd = dt.find_next_sibling("dd")
-            detail = _extract_item_text(dd) if isinstance(dd, Tag) else ""
-            if term and detail:
-                items.append(f"- {term}: {detail}")
-            elif term:
-                items.append(f"- {term}")
+        term = ""
+        for node in elem.find_all(["dt", "dd"], recursive=False):
+            if node.name == "dt":
+                if term:
+                    items.append(f"- {term}")
+                term = _extract_inline_text(node)
+            elif text := _extract_item_text(node):
+                items.append(f"- {term}: {text}" if term else text)
+                term = ""
+        if term:
+            items.append(f"- {term}")
         return "\n".join(items)
     if elem.name in {"ul", "ol"}:
         return "\n".join(f"- {text}" for li in elem.find_all("li", recursive=False) if (text := _extract_item_text(li)))
