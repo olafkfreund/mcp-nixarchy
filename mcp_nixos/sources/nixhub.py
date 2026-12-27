@@ -57,6 +57,10 @@ def _check_system_cache(sys_info: dict[str, str]) -> list[str]:
             cache_resp = HTTP.get(narinfo_url, timeout=5)
             if cache_resp.status_code == 200:
                 narinfo: NarInfo = _parse_narinfo(cache_resp.text)
+                # The cache looks at the hash only, so a wrong name gets an answer too.
+                cached_path = narinfo.get("store_path", store_path)
+                if cached_path != store_path:
+                    return [*results, f"  Status: NOT CACHED (the cache has this hash as {cached_path})", ""]
                 results.append("  Status: CACHED")
                 file_size = narinfo.get("file_size")
                 if file_size is not None:

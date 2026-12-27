@@ -14,7 +14,7 @@ PATH = f"/nix/store/{HASH}-ripgrep-16.0.0"
 class TestCacheStorePath:
     @pytest.mark.parametrize("query", [PATH, f" {PATH} ", f"{PATH}/bin/rg"])
     async def test_cached(self, query):
-        found = Mock(status_code=200, text="FileSize: 1024\nNarSize: 4096\nCompression: xz\n")
+        found = Mock(status_code=200, text=f"StorePath: {PATH}\nFileSize: 1024\nNarSize: 4096\nCompression: xz\n")
         with (
             patch("mcp_nixos.sources.nixhub.HTTP.head", return_value=found) as head,
             patch("mcp_nixos.sources.nixhub.HTTP.get", return_value=found) as get,
@@ -26,6 +26,13 @@ class TestCacheStorePath:
         assert "System" not in result
         urls = [call.args[0] for call in (*head.call_args_list, *get.call_args_list)]
         assert urls == [f"https://cache.nixos.org/{HASH}.narinfo"] * 2
+
+    async def test_same_hash_with_another_name(self):
+        found = Mock(status_code=200, text=f"StorePath: {PATH}\nNarSize: 4096\n")
+        with patch("mcp_nixos.sources.nixhub.HTTP.head", return_value=found):
+            with patch("mcp_nixos.sources.nixhub.HTTP.get", return_value=found):
+                result = await nix_fn(action="cache", query=f"/nix/store/{HASH}-ripgrpe-16.0.0")
+        assert result.endswith(f"Status: NOT CACHED (the cache has this hash as {PATH})")
 
     async def test_not_cached(self):
         with patch("mcp_nixos.sources.nixhub.HTTP.head", return_value=Mock(status_code=404)):
