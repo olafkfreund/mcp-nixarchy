@@ -308,7 +308,8 @@ def find_option(options: Sequence[OptionT], name: str) -> tuple[OptionT | None, 
     fitting = [o for o in below if len(_name_segments(o["name"])) == size and _fits(o["name"], _name_segments(name))]
     if not fitting:
         return None, ""
-    best = min(fitting, key=lambda o: sum(map(_is_placeholder, _name_segments(o["name"]))))
+    # Nixvim documents both `servers.*` (defaults for all) and `servers.<name>`: prefer `<name>`.
+    best = min(fitting, key=lambda o: (sum(map(_is_placeholder, _name_segments(o["name"]))), "*" in o["name"]))
     return best, f"Note: '{name}' is documented as '{best['name']}'.\n"
 
 
@@ -320,7 +321,7 @@ def similar_options(options: Sequence[OptionT], name: str) -> list[str]:
     found = [n for _, n in sorted(scored, key=lambda item: -item[0])]
     asked = _name_segments(name)
     if not found and any(map(_is_placeholder, asked)):
-        found = [n for n in names if _fits(".".join(asked), _name_segments(n))]
+        found = [n for n in names if len(s := _name_segments(n)) == len(asked) and _fits(".".join(asked), s)]
     return found[:5] or difflib.get_close_matches(name, names, 5, 0.8)
 
 

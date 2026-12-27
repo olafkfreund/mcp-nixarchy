@@ -15,6 +15,10 @@ NAMES = [
     "programs.ssh.settings.<name>.port",
     "programs.ssh.settings.special.port",
     'programs.x."a.b".*.y',
+    "servers.*.enable",
+    "servers.<name>.enable",
+    "tools.a.settings",
+    "tools.b.settings.skin",
 ]
 CATALOGUE = [{"name": n, "type": "boolean", "description": f"About {n}."} for n in NAMES]
 
@@ -46,6 +50,7 @@ class TestOptionNames:
             ("programs.ssh.settings.myhost.port", "programs.ssh.settings.<name>.port"),
             ('programs.ssh.settings."my.host".port', "programs.ssh.settings.<name>.port"),
             ('programs.x."a.b".0.y', 'programs.x."a.b".*.y'),
+            ("servers.mine.enable", "servers.<name>.enable"),  # Nixvim: `*` holds the defaults for all servers
         ],
     )
     async def test_real_name_for_a_placeholder(self, source, asked, documented):
@@ -80,6 +85,8 @@ class TestOptionNames:
     async def test_placeholder_for_a_real_name_is_suggested(self, source):
         result = await nix_fn(action="info", source=source, query="programs.<name>.enable")
         assert "Similar: programs.git.enable" in result
+        result = await nix_fn(action="info", source=source, query="tools.<name>.settings.skin")
+        assert result.endswith("Similar: tools.b.settings.skin")
 
     @pytest.mark.parametrize("action", ["info", "browse"])
     async def test_unknown_name_is_still_not_found(self, source, action):
@@ -126,6 +133,11 @@ class TestChannel:
             result = await nix_fn(action="cache", query="git", channel="26.05")
         assert result.startswith("Note: channel '26.05' was ignored; action=cache has no channels.")
 
+    async def test_stats_uses_the_channel_whatever_the_type(self):
+        with patch("mcp_nixos.server._stats_nixos", return_value="counts") as stats:
+            assert await nix_fn(action="stats", type="flakes", channel="stable") == "counts"
+        stats.assert_called_once_with("stable")
+
     async def test_errors_stay_errors(self):
         assert (await nix_fn(action="search", source="nvf", channel="26.05")).startswith("Error")
 
@@ -141,6 +153,14 @@ class TestQueryLength:
         with patch("mcp_nixos.server._over_http", return_value=False):
             result = await nix_fn(action="store", type="read", query="/nix/store/" + "a" * 600)
         assert "too long" not in result
+
+    async def test_paths_keep_their_spaces(self):
+        with (
+            patch("mcp_nixos.server._over_http", return_value=False),
+            patch("mcp_nixos.server._store_read", AsyncMock(return_value="text")) as read,
+        ):
+            await nix_fn(action="store", type="read", query="/nix/store/x/name ")
+        assert read.call_args.args[0] == "/nix/store/x/name "
 
     async def test_versions_ignores_spaces(self):
         with patch("mcp_nixos.server._fetch_nixhub_pkg", return_value=("stop", None)) as fetch:

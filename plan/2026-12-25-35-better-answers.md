@@ -238,3 +238,9 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - codex-diff r3 F1 a code block inside a list item loses its line breaks => fixed, with a test
 - codex-diff r3 F2 direct text inside a div or blockquote is dropped => fixed, with a test
 - codex-diff r3 F3 a `*` in a linked option name shows as `_` => fixed, with a test; all 294 links on the saved page match their heading
+- codex-diff r4: 5 findings (step 4, agent-mcp run e9fd59b5-3957-45f9-8944-d569dde8529a)
+- codex-diff r4 F1 [blocker] a named Nixvim server resolves to `servers.*`, the defaults for all servers => fixed, `<name>` wins, with a test
+- codex-diff r4 F2 suggestions for a query with `<name>` list shorter names => fixed, with a test
+- codex-diff r4 F3 no note when `unstable` is passed to a source without channels => declined, these docs follow the latest version, which is what `unstable` asks for
+- codex-diff r4 F4 `stats` with type=flakes says the channel was ignored although it is used => fixed, with a test
+- codex-diff r4 F5 trailing spaces in `flake-inputs` and `store` paths are cut => fixed, with a test

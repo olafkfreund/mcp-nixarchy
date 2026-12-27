@@ -349,19 +349,21 @@ async def nix(
         canonical attribute wins and the response flags the disambiguation explicitly.
       - Omit parameters you don't need; do not pass empty strings for optional args.
     """
-    query = query.strip()
     takes_path = action in ("flake-inputs", "store")
-    if not takes_path and (problem := _query_too_long(query)):
-        return problem
+    if not takes_path:
+        query = query.strip()
+        if problem := _query_too_long(query):
+            return problem
     asked_channel = channel.strip()
     channel = re.sub(r"^(nixos|nixpkgs)-", "", asked_channel.casefold())
 
     result = await _run_action(action, query, source, type, channel, limit, version, system)
 
-    uses_channel = takes_path or action == "channels" or (source == "nixos" and action != "cache" and type != "flakes")
+    flake_search = action == "search" and source == "nixos" and type == "flakes"
+    uses_channel = takes_path or action == "channels" or (source == "nixos" and action != "cache" and not flake_search)
     if channel == "unstable" or uses_channel or result.startswith("Error"):
         return result
-    ignored_by = "action=cache" if action == "cache" else "type=flakes" if source == "nixos" else f"source={source}"
+    ignored_by = "action=cache" if action == "cache" else "type=flakes" if flake_search else f"source={source}"
     return f"Note: channel '{asked_channel}' was ignored; {ignored_by} has no channels.\n\n{result}"
 
 
