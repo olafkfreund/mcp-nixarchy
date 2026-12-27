@@ -215,3 +215,6 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 
 - codex-plan r1: not obtained (quota_exhausted, agent-mcp run 8ede496b-2d88-4604-ad6a-86cc588d9974)
 - codex-diff r1: 0 findings (step 1, agent-mcp run 5608b3d6-d981-4615-b30a-080e66bc6879)
+- agy-diff r1: not obtained (step 1, denied_actions, agent-mcp run 77fb6bc0-cb2b-43aa-8b93-91d528f1e5d6)
+- codex-diff r2: 1 findings (step 2, agent-mcp run db8f03b1-3f6b-4de1-bbb5-2708ec4bbdb4)
+- codex-diff r2 F1 the live ripgrep test pins values that nixpkgs can change => fixed, it checks only that the fields are there
