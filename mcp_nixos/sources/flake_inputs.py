@@ -14,7 +14,9 @@ import shutil
 import signal
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..utils import _resolve_store_path, error
 from .store import _list_directory, _read_text
@@ -146,9 +148,9 @@ def _check_input(name: str, locked: Any) -> LockedInput:
     return LockedInput({k: v for k, v in locked.items() if k != "dir"})
 
 
-def _locked_inputs(lock: dict[str, Any]) -> dict[str, LockedInput]:
-    """Return every input by name, nested ones as `parent.child`. Raises when one is refused."""
-    result: dict[str, LockedInput] = {}
+def _input_entries(lock: dict[str, Any]) -> dict[str, Any]:
+    """Return the unchecked `locked` entry of every input by name, nested ones as `parent.child`."""
+    result: dict[str, Any] = {}
     try:
         nodes = lock["nodes"]
         waiting = [("", lock["root"])]
@@ -161,11 +163,52 @@ def _locked_inputs(lock: dict[str, Any]) -> dict[str, LockedInput]:
                 # Also ends a lock file that refers to itself.
                 if len(result) == MAX_INPUTS or len(full_name) > MAX_NAME_LENGTH:
                     raise LockError(f"flake.lock has more than {MAX_INPUTS} inputs, or very long names")
-                result[full_name] = _check_input(full_name, nodes[target].get("locked"))
+                result[full_name] = nodes[target].get("locked")
                 waiting.append((full_name, target))
     except (KeyError, TypeError, AttributeError):
         raise LockError("flake.lock has an unknown format") from None
     return result
+
+
+def _locked_inputs(lock: dict[str, Any]) -> dict[str, LockedInput]:
+    """Check every input. Raises when one is refused."""
+    return {name: _check_input(name, locked) for name, locked in _input_entries(lock).items()}
+
+
+def _address(locked: dict[str, Any]) -> str:
+    """Where an input comes from, without the parts of a URL that can hold credentials."""
+    kind = locked.get("type")
+    if kind in _FORGES:
+        return f"{kind} {locked.get('owner')}/{locked.get('repo')}"
+    if kind == "path":
+        return f"path {locked.get('path')}"
+    try:
+        url = urlsplit(str(locked.get("url", "")))
+    except ValueError:
+        return f"{kind} (address not shown)"
+    host = url.netloc.rpartition("@")[2]
+    if not host and (url.scheme != "file" or not url.path.startswith("/")):
+        return f"{kind} (address not shown)"
+    return f"{kind} {url.scheme}://{host}{url.path}"
+
+
+def _lock_entry(name: str, locked: Any) -> list[str]:
+    """Describe one input of flake.lock, and why it cannot be opened."""
+    facts = []
+    if isinstance(locked, dict):
+        facts.append(f"Address: {_address(locked)}")
+        if rev := locked.get("rev"):
+            facts.append(f"Commit: {rev}")
+        with contextlib.suppress(KeyError, TypeError, ValueError, OverflowError, OSError):
+            facts.append(f"Date: {datetime.fromtimestamp(locked['lastModified'], UTC):%Y-%m-%d}")
+    try:
+        reason = _check_input(name, locked).note
+    except LockError as e:
+        reason = str(e)
+    if reason:
+        facts.append(f"Cannot be opened: {reason}")
+    # The values come from the project: keep each on its own line.
+    return [f"* {' '.join(name.split())}", *(f"  {' '.join(fact.split())}" for fact in facts), ""]
 
 
 def _fetch_expression(entries: list[dict[str, Any]]) -> str:
@@ -209,6 +252,20 @@ def _inside_input(input_path: str, subpath: str) -> str | None:
 # =============================================================================
 # Flake inputs main implementation functions
 # =============================================================================
+
+
+async def _flake_inputs_lock(flake_dir: str) -> str:
+    """Show address, commit and date of every input from flake.lock, without nix or a download."""
+    try:
+        inputs = _input_entries(await asyncio.to_thread(_read_lock, flake_dir))
+    except LockError as e:
+        return error(str(e), "FLAKE_ERROR")
+    if not inputs:
+        return "No inputs found for this flake."
+    lines = [f"Locked flake inputs ({len(inputs)} found):", f"Flake path: {os.path.abspath(flake_dir)}", ""]
+    for name, locked in sorted(inputs.items()):
+        lines += _lock_entry(name, locked)
+    return "\n".join(lines).strip()
 
 
 async def _flake_inputs_list(flake_dir: str) -> str:

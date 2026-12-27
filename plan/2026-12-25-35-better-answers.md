@@ -231,6 +231,8 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - 4: every step 4 call from the table in Why, run live → found, or a list of real names for `plugins.lsp.servers.<name>.enable`
 - 5 red: `pytest tests/test_wiki_sections.py` without the change → no test passed
 - 5: offline suite → 795 passed; ruff and mypy → exit 0; live `NVIDIA#Configuring` → the section with its `configuration.nix` example
+- 6 red: `pytest tests/test_flake_inputs.py -k LockOverview` without the change → 14 failed
+- 6: offline suite → 812 passed; ruff and mypy → exit 0; live `flake-inputs` with type `lock` on this repository → 4 inputs with address, commit and date; the tests fail if nix is started
 
 ## Review triage
 

@@ -181,7 +181,7 @@ const nixToolParams = Type.Object({
 			description:
 				"Sub-type of query. For source=nixos with action=search, one of: " +
 				"packages, options, programs, flakes. For source=nixos with action=info, one of: " +
-				"package, option. For flake-inputs, one of: list, ls, read. For store, one of: " +
+				"package, option. For flake-inputs, one of: list, lock, ls, read. For store, one of: " +
 				"ls, read. Ignored by most other sources.",
 		}),
 	),

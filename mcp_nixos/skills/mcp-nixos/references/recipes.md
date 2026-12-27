@@ -64,6 +64,7 @@ Omit `query` to list top-level categories with counts, then drill in:
 
 ```json
 {"action": "flake-inputs"}
+{"action": "flake-inputs", "type": "lock"}
 {"action": "flake-inputs", "type": "ls", "query": "nixpkgs:pkgs/by-name/mc"}
 {"action": "flake-inputs", "type": "read", "query": "nixpkgs:pkgs/by-name/mc/mcp-nixos/package.nix", "limit": 200}
 ```
