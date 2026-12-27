@@ -225,7 +225,8 @@ def _wiki_html_to_text(html: str, keep_blocks: bool = False) -> str:
         for node in soup.select(selector):
             node.decompose()
     if keep_blocks:
-        return html_to_text(_WIKI_TRANSLATE_MARKUP.sub("", str(soup)))
+        # Some of the markup is escaped and only shows up in the text.
+        return _WIKI_TRANSLATE_MARKUP.sub("", html_to_text(_WIKI_TRANSLATE_MARKUP.sub("", str(soup)))).strip()
     text = _WIKI_TRANSLATE_MARKUP.sub(" ", soup.get_text(" "))
     text = " ".join(text.split())
     return _WIKI_SPACE_BEFORE_PUNCT.sub(r"\1", text)
@@ -241,14 +242,23 @@ def _wiki_parse(page: str, prop: str, **extra: str) -> dict[str, Any]:
 
 
 def _wiki_sections(data: dict[str, Any]) -> list[dict[str, Any]]:
-    """The sections in a `prop=tocdata` answer, with plain names. Transcluded ones cannot be read by number."""
+    """The sections in a `prop=tocdata` answer, with plain names."""
     sections = (data.get("parse", {}).get("tocdata") or {}).get("sections") or []
-    return [{**s, "line": strip_html(s["line"])} for s in sections if str(s.get("index", "")).isdigit()]
+    return [{**s, "line": strip_html(s["line"])} for s in sections]
+
+
+def _is_readable(section: dict[str, Any]) -> bool:
+    """Sections that come from a template have no number on this page."""
+    return str(section["index"]).isdigit()
 
 
 def _section_lines(sections: list[dict[str, Any]]) -> list[str]:
     top = min((s["tocLevel"] for s in sections), default=1)
-    return [f"{'  ' * (s['tocLevel'] - top)}{s['index']}. {s['line']}" for s in sections]
+    return [
+        "  " * (s["tocLevel"] - top)
+        + (f"{s['index']}. {s['line']}" if _is_readable(s) else f"- {s['line']} (from a template)")
+        for s in sections
+    ]
 
 
 def _similar_wiki_titles(title: str) -> list[str]:
@@ -291,8 +301,12 @@ def _info_wiki(query: str) -> str:
         position = -1
         if wanted:
             name = wanted.casefold().replace("_", " ")
-            keys = [(s["index"], s["line"].casefold(), s["anchor"].casefold().replace("_", " ")) for s in sections]
-            position = next((i for i, key in enumerate(keys) if name in key), -1)
+            readable = [(i, s) for i, s in enumerate(sections) if _is_readable(s)]
+            by_number = [i for i, s in readable if s["index"] == name]
+            by_name = [
+                i for i, s in readable if name in (s["line"].casefold(), s["anchor"].casefold().replace("_", " "))
+            ]
+            position = next(iter(by_number + by_name), -1)
             if position < 0:
                 available = "\n".join(_section_lines(sections))
                 return error(
@@ -327,8 +341,8 @@ def _info_wiki(query: str) -> str:
         results = [f"Wiki: {page_title}", f"URL: {url}", ""]
         if extract:
             results.append(extract)
-        if sections:
-            example = sections[min(1, len(sections) - 1)]
+        if numbered := [s for s in sections if _is_readable(s)]:
+            example = numbered[min(1, len(numbered) - 1)]
             hint = f"'{page_title}#{example['index']}' or '{page_title}#{example['line']}'"
             results += ["", f"Sections (read one with {hint}):", *_section_lines(sections)]
         return "\n".join(results)

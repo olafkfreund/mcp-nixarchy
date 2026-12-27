@@ -3,7 +3,7 @@
 from unittest.mock import Mock, patch
 
 import pytest
-from mcp_nixos.sources.wiki import _info_wiki
+from mcp_nixos.sources.wiki import _info_wiki, _wiki_html_to_text
 
 SECTIONS = [
     {"index": "1", "tocLevel": 1, "line": "Enabling", "anchor": "Enabling"},
@@ -11,6 +11,9 @@ SECTIONS = [
     {"index": "3", "tocLevel": 2, "line": "Power management", "anchor": "Power_management"},
     {"index": "4", "tocLevel": 3, "line": "Suspend", "anchor": "Suspend"},
     {"index": "5", "tocLevel": 1, "line": "Enabling", "anchor": "Enabling_2"},
+    {"index": "T-1", "tocLevel": 1, "line": "Shared help", "anchor": "Shared_help"},
+    {"index": "6", "tocLevel": 1, "line": "7", "anchor": "7"},
+    {"index": "7", "tocLevel": 1, "line": "Last", "anchor": "Last"},
 ]
 TEXT = {
     "0": "<p>The intro.</p>",
@@ -56,6 +59,9 @@ class TestWikiSections:
             "  3. Power management",
             "    4. Suspend",
             "5. Enabling",
+            "- Shared help (from a template)",
+            "6. 7",
+            "7. Last",
         ]
 
     @pytest.mark.parametrize("wanted", ["Configuring it", "configuring_IT", "2", " Configuring it "])
@@ -74,6 +80,19 @@ class TestWikiSections:
         result = _info_wiki("NVIDIA#3")
         assert result.endswith("...\n\nThe section is longer. Its subsections:\n4. Suspend")
         assert len(result) < 1700
+
+    def test_a_number_means_the_listed_number(self, wiki):
+        assert "/NVIDIA#Last\n" in _info_wiki("NVIDIA#7")
+
+    @pytest.mark.parametrize(
+        ("html", "expected"),
+        [
+            ("<p>Run:</p><dl><dd>Indented <code>text</code>.</dd></dl>", "Run:\n\nIndented text."),
+            ("<p>&lt;translate&gt; &lt;!--T:4--&gt; Content&lt;/translate&gt;</p>", "Content"),
+        ],
+    )
+    def test_section_text(self, html, expected):
+        assert _wiki_html_to_text(html, keep_blocks=True) == expected
 
     def test_unknown_section_names_the_available_ones(self, wiki):
         result = _info_wiki("NVIDIA#Nope")

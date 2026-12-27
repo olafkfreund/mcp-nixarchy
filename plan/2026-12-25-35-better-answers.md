@@ -249,3 +249,9 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - codex-diff r4 F3 no note when `unstable` is passed to a source without channels => declined, these docs follow the latest version, which is what `unstable` asks for
 - codex-diff r4 F4 `stats` with type=flakes says the channel was ignored although it is used => fixed, with a test
 - codex-diff r4 F5 trailing spaces in `flake-inputs` and `store` paths are cut => fixed, with a test
+- codex-diff r5: 5 findings (step 5, agent-mcp run e6ed30d3-a5a7-4da6-bcec-01987de18fc9)
+- codex-diff r5 F1 indented wiki text (`dd` without `dt`) is dropped => fixed, with a test
+- codex-diff r5 F2 an edit between the two requests can shift the section number => declined, the window is under a second and the next call is right again
+- codex-diff r5 F3 a heading that is a number wins over the listed number => fixed, with a test
+- codex-diff r5 F4 headings from templates are missing in the list => fixed, listed without a number, with a test
+- codex-diff r5 F5 escaped translation markers stay in section text => fixed, with a test
