@@ -6,6 +6,7 @@ from typing import Any
 from ..caches import nixvim_cache
 from ..config import APIError
 from ..utils import error, html_to_text, score_option_match, strip_html
+from .base import find_option, options_below, similar_options
 
 
 def _search_nixvim(query: str, limit: int) -> str:
@@ -65,20 +66,11 @@ def _info_nixvim(name: str) -> str:
     try:
         options = nixvim_cache.get_options()
 
-        # Exact match first
-        for opt in options:
-            if opt.get("name") == name:
-                return _format_nixvim_option(opt)
+        opt, note = find_option(options, name)
+        if opt:
+            return note + _format_nixvim_option(opt)
 
-        # Try case-insensitive match
-        name_lower = name.lower()
-        for opt in options:
-            if opt.get("name", "").lower() == name_lower:
-                return _format_nixvim_option(opt)
-
-        # Suggest similar options
-        similar = [o["name"] for o in options if name_lower in o.get("name", "").lower()][:5]
-        if similar:
+        if similar := similar_options(options, name):
             return error(f"Option '{name}' not found. Similar: {', '.join(similar)}", "NOT_FOUND")
         return error(f"Nixvim option '{name}' not found", "NOT_FOUND")
     except APIError:
@@ -170,18 +162,14 @@ def _browse_nixvim_options(prefix: str) -> str:
             return "\n".join(results)
 
         # List options under prefix
-        prefix_dot = prefix if prefix.endswith(".") else prefix + "."
-        matches = []
-        for opt in options:
-            name = opt.get("name", "")
-            if name.startswith(prefix_dot) or name == prefix:
-                matches.append(
-                    {
-                        "name": name,
-                        "type": opt.get("type", ""),
-                        "description": strip_html(opt.get("description", "")),
-                    }
-                )
+        matches = [
+            {
+                "name": opt["name"],
+                "type": opt.get("type", ""),
+                "description": strip_html(opt.get("description", "")),
+            }
+            for opt in options_below(options, prefix)
+        ]
 
         if not matches:
             return f"No Nixvim options found with prefix '{prefix}'"

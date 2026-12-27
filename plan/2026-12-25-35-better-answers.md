@@ -205,6 +205,13 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - Step 3: `strip_html` stays the one-line form for search results. A new
   `html_to_text` in `mcp_nixos/utils.py` gives the long form with lists and code
   lines. "Declared in" shows web addresses, as the nixarchy source does.
+- Step 4: the lookup is shared, so NVF uses it too, and its `_name_` counts as a
+  placeholder. The 500-character limit does not apply to `flake-inputs` and
+  `store`, whose queries are paths. Asking Nixvim for
+  `plugins.lsp.servers.<name>.enable` suggests the real names, because its docs
+  list every server and have no such entry.
+- Step 4: an older live test sent 507 characters and expected them to be cut to
+  200. It now sends 407, because more than 500 are refused.
 
 ## Evidence
 
@@ -216,6 +223,9 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - 3 red: `pytest tests/test_html_sources.py -k CompleteOptionDocs` without the change → 10 failed, 2 passed
 - 3: offline suite → 709 passed; live suite → 82 passed, 1 skipped (GitHub rate limit); ruff and mypy → exit 0; `nix build -L` → 706 passed, 3 skipped
 - 3: the same saved live pages before and after → 5,732 Home Manager, 1,169 nix-darwin and 18,297 Nixvim options both times; 192 more Home Manager defaults; "Declared in" on 5,646 and 1,169 options
+- 4 red: `pytest tests/test_forgiving_input.py` without the change → 51 failed, 16 passed; the NVF placeholder test → 1 failed
+- 4: offline suite → 779 passed; live suite → 82 passed, 1 skipped (GitHub rate limit); ruff and mypy → exit 0; `nix build -L` → 776 passed, 3 skipped
+- 4: every step 4 call from the table in Why, run live → found, or a list of real names for `plugins.lsp.servers.<name>.enable`
 
 ## Review triage
 
@@ -228,3 +238,9 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - codex-diff r3 F1 a code block inside a list item loses its line breaks => fixed, with a test
 - codex-diff r3 F2 direct text inside a div or blockquote is dropped => fixed, with a test
 - codex-diff r3 F3 a `*` in a linked option name shows as `_` => fixed, with a test; all 294 links on the saved page match their heading
+- codex-diff r4: 5 findings (step 4, agent-mcp run e9fd59b5-3957-45f9-8944-d569dde8529a)
+- codex-diff r4 F1 [blocker] a named Nixvim server resolves to `servers.*`, the defaults for all servers => fixed, `<name>` wins, with a test
+- codex-diff r4 F2 suggestions for a query with `<name>` list shorter names => fixed, with a test
+- codex-diff r4 F3 no note when `unstable` is passed to a source without channels => declined, these docs follow the latest version, which is what `unstable` asks for
+- codex-diff r4 F4 `stats` with type=flakes says the channel was ignored although it is used => fixed, with a test
+- codex-diff r4 F5 trailing spaces in `flake-inputs` and `store` paths are cut => fixed, with a test

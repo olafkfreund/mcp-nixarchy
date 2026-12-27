@@ -1,8 +1,10 @@
 """Base functionality shared across data sources."""
 
+import difflib
 import re
 import time
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, TypeVar
 
 import requests
 
@@ -14,6 +16,8 @@ from ..config import (
     APIError,
 )
 from ..utils import HTTP, error, score_option_match
+
+OptionT = TypeVar("OptionT", bound=Mapping[str, Any])
 
 # Match the 40-char hex commit appended to unstable ES indices,
 # e.g. `nixos-46-unstable-b12141ef619e0a9c1c84dc8c684040326f27cdcc`.
@@ -260,33 +264,89 @@ def _search_html_options(cache: HtmlOptionsCache, query: str, limit: int) -> str
         return error(str(e))
 
 
+def _name_segments(name: str) -> list[str]:
+    """Split an option path at its dots, but not at dots inside quotes."""
+    return re.findall(r'"[^"]*"|[^.]+', name.casefold())
+
+
+def _is_placeholder(segment: str) -> bool:
+    """`*` and `<name>` stand for any name; the NVF manual writes `_name_`."""
+    return segment in ("*", "_name_") or (segment.startswith("<") and segment.endswith(">"))
+
+
+def _fits(documented: str, asked: list[str]) -> bool:
+    """Whether a documented path starts with the asked segments; `<name>` and `*` stand for any one."""
+    segments = _name_segments(documented)[: len(asked)]
+    return len(segments) == len(asked) and all(
+        d == a or _is_placeholder(d) for d, a in zip(segments, asked, strict=True)
+    )
+
+
+def options_below(options: Sequence[OptionT], prefix: str) -> list[OptionT]:
+    """Options at or below a prefix: as written, else in any case, else through `<name>` and `*`."""
+    prefix = prefix.strip().rstrip(".")
+    if found := [o for o in options if o["name"] == prefix or o["name"].startswith(prefix + ".")]:
+        return found
+    folded = prefix.casefold()
+    if found := [o for o in options if o["name"].casefold() == folded or o["name"].casefold().startswith(folded + ".")]:
+        return found
+    asked = _name_segments(prefix)
+    return [o for o in options if _fits(o["name"], asked)] if asked else []
+
+
+def find_option(options: Sequence[OptionT], name: str) -> tuple[OptionT | None, str]:
+    """Find one option by name, with a note line when the name matched through `<name>` or `*`."""
+    name = name.strip().rstrip(".")
+    below = options_below(options, name)
+    for option in below:
+        if option["name"] == name:
+            return option, ""
+    for option in below:
+        if option["name"].casefold() == name.casefold():
+            return option, ""
+    size = len(_name_segments(name))
+    fitting = [o for o in below if len(_name_segments(o["name"])) == size and _fits(o["name"], _name_segments(name))]
+    if not fitting:
+        return None, ""
+    # Nixvim documents both `servers.*` (defaults for all) and `servers.<name>`: prefer `<name>`.
+    best = min(fitting, key=lambda o: (sum(map(_is_placeholder, _name_segments(o["name"]))), "*" in o["name"]))
+    return best, f"Note: '{name}' is documented as '{best['name']}'.\n"
+
+
+def similar_options(options: Sequence[OptionT], name: str) -> list[str]:
+    """Up to five names to try instead: options below the name, then names containing it, then close names."""
+    name = name.strip().rstrip(".")
+    names = sorted((o["name"] for o in options), key=str.casefold)
+    scored = [(score, n) for n in names if (score := score_option_match(n, "", name))]
+    found = [n for _, n in sorted(scored, key=lambda item: -item[0])]
+    asked = _name_segments(name)
+    if not found and any(map(_is_placeholder, asked)):
+        found = [n for n in names if len(s := _name_segments(n)) == len(asked) and _fits(".".join(asked), s)]
+    return found[:5] or difflib.get_close_matches(name, names, 5, 0.8)
+
+
 def _info_html_options(cache: HtmlOptionsCache, name: str) -> str:
     """Get detailed info for an option in a cached HTML catalogue."""
     try:
         options = cache.get_options()
-        for opt in options:
-            if opt["name"] == name:
-                info = [f"Option: {name}"]
-                if cache.origin:
-                    info.append(f"Source: {cache.origin}")
-                if opt["type"]:
-                    info.append(f"Type: {opt['type']}")
-                if opt["description"]:
-                    info.append(f"Description: {opt['description']}")
-                for label, key in (("Default", "default"), ("Example", "example"), ("Declared in", "declared_in")):
-                    value = opt.get(key, "")
-                    if key == "example" and len(value) > 500:
-                        value = value[:500] + "..."
-                    if value:
-                        info.append(f"{label}: {value}")
-                return "\n".join(info)
+        opt, note = find_option(options, name)
+        if opt:
+            info = [f"{note}Option: {opt['name']}"]
+            if cache.origin:
+                info.append(f"Source: {cache.origin}")
+            if opt["type"]:
+                info.append(f"Type: {opt['type']}")
+            if opt["description"]:
+                info.append(f"Description: {opt['description']}")
+            for label, key in (("Default", "default"), ("Example", "example"), ("Declared in", "declared_in")):
+                value = opt.get(key, "")
+                if key == "example" and len(value) > 500:
+                    value = value[:500] + "..."
+                if value:
+                    info.append(f"{label}: {value}")
+            return "\n".join(info)
 
-        name_cf = name.casefold()
-        suggestions = sorted(
-            (opt["name"] for opt in options if name_cf in opt["name"].casefold()),
-            key=str.casefold,
-        )[:5]
-        if suggestions:
+        if suggestions := similar_options(options, name):
             return error(f"Option '{name}' not found. Similar: {', '.join(suggestions)}", "NOT_FOUND")
         return error(f"Option '{name}' not found", "NOT_FOUND")
     except Exception as e:
@@ -347,7 +407,7 @@ def _browse_options(source: str, prefix: str) -> str:
     try:
         options = cache.get_options()
         if prefix:
-            matches = [opt for opt in options if opt["name"] == prefix or opt["name"].startswith(prefix + ".")]
+            matches = options_below(options, prefix)
             if not matches:
                 return f"No {source_name} options found with prefix '{prefix}'"
             results = [f"{source_name} options with prefix '{prefix}' ({len(matches):,} found):\n"]

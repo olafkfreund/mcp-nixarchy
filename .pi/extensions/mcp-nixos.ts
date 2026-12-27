@@ -186,7 +186,7 @@ const nixToolParams = Type.Object({
 		}),
 	),
 	channel: Type.Optional(
-		Type.String({ description: "NixOS channel: unstable (default), stable, or a release like 25.05." }),
+		Type.String({ description: "NixOS channel: unstable (default), stable, or a release like 26.05. Only source=nixos has channels." }),
 	),
 	limit: Type.Optional(
 		Type.Integer({ description: "Max results. 1-100 (or 1-2000 for flake-inputs/store ls/read). Omit for the default: 500 for flake-inputs/store ls/read, 20 otherwise." }),
