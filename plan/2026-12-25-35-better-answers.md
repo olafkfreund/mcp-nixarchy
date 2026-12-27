@@ -257,3 +257,10 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - codex-diff r5 F3 a heading that is a number wins over the listed number => fixed, with a test
 - codex-diff r5 F4 headings from templates are missing in the list => fixed, listed without a number, with a test
 - codex-diff r5 F5 escaped translation markers stay in section text => fixed, with a test
+- codex-diff r6: 6 findings (step 6, agent-mcp run 1dbfd9a2-c0af-41ec-b603-fdb8c7a894c9)
+- codex-diff r6 F1 [blocker] a secret in a URL path is shown => fixed, http(s) paths are shown only for known public hosts, with tests
+- codex-diff r6 F2 [blocker] an input named `a.b` can hide a refused one from the checks => fixed, ambiguous names are refused, with a test
+- codex-diff r6 F3 [blocker] an empty input name can loop without end => fixed, empty names are refused, with a test
+- codex-diff r6 F4 [blocker] one huge entry can be repeated a thousand times => fixed, each line is cut at 300 characters, with a test
+- codex-diff r6 F5 a `type` that is a list breaks the whole overview => fixed, with a test
+- codex-diff r6 F6 the host of a self-managed forge is missing => fixed, with a test

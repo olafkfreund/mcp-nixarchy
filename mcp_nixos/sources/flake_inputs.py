@@ -88,6 +88,17 @@ async def _run_nix_command(args: list[str], stdin: str | None = None, timeout: i
 MAX_LOCK_SIZE = 1024 * 1024
 MAX_INPUTS = 1000
 MAX_NAME_LENGTH = 1000
+MAX_FACT_LENGTH = 300  # one entry can be shown under a thousand names
+_OPEN_HOSTS = {
+    "api.flakehub.com",
+    "channels.nixos.org",
+    "codeberg.org",
+    "flakehub.com",
+    "git.sr.ht",
+    "github.com",
+    "gitlab.com",
+    "releases.nixos.org",
+}
 _FORGES = {"github", "gitlab", "sourcehut"}
 _URL_TYPES = {"git", "hg", "tarball", "file"}
 _REMOTE_URL_RE = re.compile(r"(https?|ssh|git)://[^/\s-]\S*")
@@ -127,9 +138,13 @@ def _read_lock(flake_dir: str) -> dict[str, Any]:
     return lock
 
 
+def _is_entry(locked: Any) -> bool:
+    return isinstance(locked, dict) and "type" in locked and all(isinstance(v, str | int) for v in locked.values())
+
+
 def _check_input(name: str, locked: Any) -> LockedInput:
     """Decide what may happen with one locked input. Anything not known to be remote is refused."""
-    if not isinstance(locked, dict) or not all(isinstance(v, str | int) for v in locked.values()):
+    if not _is_entry(locked):
         raise LockError(f"Input '{name}' has an unknown format in flake.lock")
     kind = locked.get("type")
     if kind == "path" and not str(locked.get("path", "/")).startswith("/"):
@@ -163,6 +178,9 @@ def _input_entries(lock: dict[str, Any]) -> dict[str, Any]:
                 # Also ends a lock file that refers to itself.
                 if len(result) == MAX_INPUTS or len(full_name) > MAX_NAME_LENGTH:
                     raise LockError(f"flake.lock has more than {MAX_INPUTS} inputs, or very long names")
+                # Else one input could hide another one from the checks, or repeat without end.
+                if not name or full_name in result:
+                    raise LockError("flake.lock has empty or ambiguous input names")
                 result[full_name] = nodes[target].get("locked")
                 waiting.append((full_name, target))
     except (KeyError, TypeError, AttributeError):
@@ -176,26 +194,31 @@ def _locked_inputs(lock: dict[str, Any]) -> dict[str, LockedInput]:
 
 
 def _address(locked: dict[str, Any]) -> str:
-    """Where an input comes from, without the parts of a URL that can hold credentials."""
-    kind = locked.get("type")
+    """Where an input comes from, without the parts of an address that can hold credentials."""
+    kind = locked["type"]
     if kind in _FORGES:
-        return f"{kind} {locked.get('owner')}/{locked.get('repo')}"
+        host = locked.get("host")
+        shown = host if re.fullmatch(r"[A-Za-z0-9.-]+(:\d+)?", str(host)) else "another host"
+        return f"{kind} {locked.get('owner')}/{locked.get('repo')}" + (f" on {shown}" if host else "")
     if kind == "path":
         return f"path {locked.get('path')}"
     try:
-        url = urlsplit(str(locked.get("url", "")))
+        url = urlsplit(str(locked.get("url", ""))[:MAX_FACT_LENGTH])
     except ValueError:
         return f"{kind} (address not shown)"
     host = url.netloc.rpartition("@")[2]
     if not host and (url.scheme != "file" or not url.path.startswith("/")):
         return f"{kind} (address not shown)"
+    # Other servers may use a secret path as the key to a download.
+    if url.scheme in ("http", "https") and host not in _OPEN_HOSTS:
+        return f"{kind} {url.scheme}://{host}/... (path not shown)"
     return f"{kind} {url.scheme}://{host}{url.path}"
 
 
 def _lock_entry(name: str, locked: Any) -> list[str]:
     """Describe one input of flake.lock, and why it cannot be opened."""
     facts = []
-    if isinstance(locked, dict):
+    if _is_entry(locked):
         facts.append(f"Address: {_address(locked)}")
         if rev := locked.get("rev"):
             facts.append(f"Commit: {rev}")
@@ -208,7 +231,7 @@ def _lock_entry(name: str, locked: Any) -> list[str]:
     if reason:
         facts.append(f"Cannot be opened: {reason}")
     # The values come from the project: keep each on its own line.
-    return [f"* {' '.join(name.split())}", *(f"  {' '.join(fact.split())}" for fact in facts), ""]
+    return [f"* {' '.join(name.split())}", *(f"  {' '.join(fact[:MAX_FACT_LENGTH].split())}" for fact in facts), ""]
 
 
 def _fetch_expression(entries: list[dict[str, Any]]) -> str:

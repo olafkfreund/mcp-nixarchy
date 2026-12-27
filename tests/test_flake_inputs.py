@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -579,12 +580,12 @@ class TestLockOverview:
         folder = project(
             lock_with(
                 nixpkgs=github | {"rev": "a" * 40, "lastModified": 1798329600},
-                forge=remote("git", "https://git.example/x.git", ref="main"),
+                forge=remote("git", "https://codeberg.org/me/x.git", ref="main"),
             )
         )
         assert await self.overview(folder) == (
             f"Locked flake inputs (2 found):\nFlake path: {folder}\n\n"
-            "* forge\n  Address: git https://git.example/x.git\n\n"
+            "* forge\n  Address: git https://codeberg.org/me/x.git\n\n"
             f"* nixpkgs\n  Address: github NixOS/nixpkgs\n  Commit: {'a' * 40}\n  Date: 2026-12-27"
         )
 
@@ -592,25 +593,30 @@ class TestLockOverview:
         folder = project(
             lock_with(
                 a={"type": "path", "path": "/home/x/secret", "narHash": "sha256-x"},
-                b=remote("git", "https://git.example/x.git", submodules=True),
+                b=remote("git", "https://github.com/me/x.git", submodules=True),
                 c=remote("tarball", "https://x.example/a.tar.gz", narHash=""),
                 d="broken",
+                e={"type": ["git"], "url": "https://x.example/a"},
             )
         )
         result = await self.overview(folder)
         assert "* a\n  Address: path /home/x/secret\n  Cannot be opened: Input 'a' is local or of an unknown" in result
         assert (
-            "* b\n  Address: git https://git.example/x.git\n  Cannot be opened: not fetched: it uses git sub" in result
+            "* b\n  Address: git https://github.com/me/x.git\n  Cannot be opened: not fetched: it uses git sub"
+            in result
         )
         assert "  Cannot be opened: Input 'c' has no narHash" in result
-        assert result.endswith("* d\n  Cannot be opened: Input 'd' has an unknown format in flake.lock")
+        assert "* d\n  Cannot be opened: Input 'd' has an unknown format in flake.lock\n" in result
+        assert result.endswith("* e\n  Cannot be opened: Input 'e' has an unknown format in flake.lock")
 
     @pytest.mark.parametrize(
         ("url", "shown"),
         [
-            ("https://me:SECRET@git.example:8443/x.git", "git https://git.example:8443/x.git"),
-            ("https://SECRET@git.example/x.git?token=SECRET#SECRET", "git https://git.example/x.git"),
-            ("https://a@b:SECRET@git.example/x", "git https://git.example/x"),
+            ("https://me:SECRET@github.com/me/x.git", "git https://github.com/me/x.git"),
+            ("https://SECRET@github.com/x.git?token=SECRET#SECRET", "git https://github.com/x.git"),
+            ("https://a@b:SECRET@github.com/x", "git https://github.com/x"),
+            ("https://git.example:8443/SECRET/x.git", "git https://git.example:8443/... (path not shown)"),
+            ("https://github.com.git.example/SECRET", "git https://github.com.git.example/... (path not shown)"),
             ("ssh://git@git.example/x", "git ssh://git.example/x"),
             ("me:SECRET@git.example:x", "git (address not shown)"),
             ("https:me:SECRET@git.example/x", "git (address not shown)"),
@@ -634,8 +640,22 @@ class TestLockOverview:
         result = await self.overview(folder)
         assert "* a.b\n" in result
         assert "* a.c" not in result
-        assert "\n* fake" not in result
+        assert "* fake" not in result.split("\n")
         assert "Date" not in result
+
+    async def test_forge_host(self, project):
+        gitlab = {"type": "gitlab", "owner": "me", "repo": "x", "narHash": "sha256-x"}
+        folder = project(lock_with(a=gitlab | {"host": "git.example"}, b=gitlab | {"host": "me:SECRET@git.example/x"}))
+        result = await self.overview(folder)
+        assert "* a\n  Address: gitlab me/x on git.example\n" in result
+        assert "* b\n  Address: gitlab me/x on another host" in result
+        assert "SECRET" not in result
+
+    async def test_a_huge_shared_entry_does_not_multiply(self, project):
+        huge = remote("git", "https://github.com/" + "x" * 300_000, rev="y" * 300_000)
+        lock = lock_with(n0=huge)
+        lock["nodes"]["root"]["inputs"] = {f"n{i}": "n0" for i in range(1000)}
+        assert len(await self.overview(project(lock))) < 1_000_000
 
     async def test_no_inputs_and_no_lock(self, project, tmp_path):
         assert await self.overview(project(lock_with())) == "No inputs found for this flake."
@@ -645,3 +665,34 @@ class TestLockOverview:
     async def test_the_input_limit_stays(self, project):
         many = {f"i{n}": remote("git", "https://x.example/a") for n in range(1001)}
         assert "more than 1000 inputs" in await self.overview(project(lock_with(**many)))
+
+
+@pytest.mark.unit
+class TestInputNames:
+    """A name must mean one input, or a refused input could hide behind an accepted one."""
+
+    @pytest.mark.parametrize("kind", ["list", "lock"])
+    @pytest.mark.parametrize(
+        "inputs",
+        [
+            {"root": {"a": "good", "a.b": "local"}, "good": {"b": "good2"}},
+            {"root": {"": "good"}, "good": {"": "good"}},
+            {"root": {"": "root"}},
+        ],
+    )
+    def test_ambiguous_or_empty_names_are_refused(self, project, inputs, kind):
+        good = remote("git", "https://github.com/me/x")
+        lock = lock_with(good=good, good2=good, local={"type": "path", "path": "/secret", "narHash": "sha256-x"})
+        for node in lock["nodes"]:
+            lock["nodes"][node]["inputs"] = inputs.get(node, {})
+        code = (
+            "import asyncio, sys; from mcp_nixos.sources import flake_inputs as f;"
+            f"print(asyncio.run(f._flake_inputs_{kind}(sys.argv[1])))"
+        )
+        if kind == "list" and not shutil.which("nix"):
+            pytest.skip("needs nix on PATH")
+        # In a process of its own: an endless loop cannot be stopped from inside.
+        out = subprocess.run(
+            [sys.executable, "-c", code, project(lock)], capture_output=True, text=True, timeout=30, check=True
+        )
+        assert out.stdout.strip() == "Error (FLAKE_ERROR): flake.lock has empty or ambiguous input names"
