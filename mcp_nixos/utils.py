@@ -83,11 +83,7 @@ def strip_html(html: str | None) -> str:
     """Strip HTML tags and clean up text for plain text output."""
     if not html:
         return ""
-    soup = BeautifulSoup(html, "html.parser")
-    text = soup.get_text(separator=" ")
-    # Clean up whitespace
-    text = " ".join(text.split())
-    return text.strip()
+    return _extract_inline_text(BeautifulSoup(html, "html.parser"))
 
 
 def error(msg: str, code: str = "ERROR") -> str:
@@ -231,6 +227,10 @@ def _extract_inline_text(tag: Tag) -> str:
             if node.name in _INLINE_BREAK_TAGS:
                 parts.append(" ")
                 stack.append(None)
+            href = str(node.get("href", "")) if node.name == "a" else ""
+            if href.startswith("#opt-") and not node.get_text(strip=True):
+                # The page fills these links in later; the address holds the option name.
+                parts.append(href.removeprefix("#opt-").replace("_name_", "<name>"))
             stack.extend(reversed(node.contents))
         elif type(node) in _INLINE_TEXT_TYPES:
             parts.append(str(node))
@@ -243,12 +243,70 @@ def _extract_code_block_text(tag: Tag) -> str:
     return "\n".join(line.rstrip() for line in raw.splitlines()).strip("\n")
 
 
+_BLOCK_CONTAINERS = frozenset({"div", "blockquote"})
+_BLOCK_TAGS = _BLOCK_CONTAINERS | {"p", "pre", "dl", "ul", "ol"}
+_ADMONITIONS = frozenset({"note", "tip", "important", "caution", "warning"})
+_STRAIGHT_QUOTES = str.maketrans("“”‘’", "\"\"''")
+
+
+def _extract_block_text(elem: Tag) -> str:
+    """Extract one block element, keeping lists, code and cautions readable."""
+    if elem.name == "pre":
+        return _extract_code_block_text(elem)
+    if elem.name == "dl":
+        items: list[str] = []
+        for dt in elem.find_all("dt", recursive=False):
+            term = _extract_inline_text(dt)
+            dd = dt.find_next_sibling("dd")
+            detail = _extract_inline_text(dd) if isinstance(dd, Tag) else ""
+            if term and detail:
+                items.append(f"- {term}: {detail}")
+            elif term:
+                items.append(f"- {term}")
+        return "\n".join(items)
+    if elem.name in {"ul", "ol"}:
+        return "\n".join(
+            f"- {text}" for li in elem.find_all("li", recursive=False) if (text := _extract_inline_text(li))
+        )
+    if elem.name in _BLOCK_CONTAINERS:
+        kind = next((c for c in elem.get("class") or [] if c in _ADMONITIONS), "")
+        children = [child for child in elem.children if isinstance(child, Tag)]
+        if kind and children and children[0].name == "h3":
+            del children[0]
+        text = "\n\n".join(part for child in children if (part := _extract_block_text(child)))
+        if not kind and (marker := re.match(r"\[!(\w+)\]\s*", text)):
+            kind, text = marker[1], text[marker.end() :]
+        return f"{kind.capitalize()}: {text}" if kind and text else text
+    return _extract_inline_text(elem)
+
+
+def html_to_text(html: str | None) -> str:
+    """Render an HTML fragment as text, keeping paragraphs, lists and the line breaks of code."""
+    if not html:
+        return ""
+    soup = BeautifulSoup(html, "html.parser")
+    if not any(isinstance(node, Tag) and node.name in _BLOCK_TAGS for node in soup.contents):
+        # Outside <pre> the parser drops the indentation of code.
+        return _extract_code_block_text(BeautifulSoup(f"<pre>{html}</pre>", "html.parser")).strip()
+    parts: list[str] = []
+    loose = soup.new_tag("span")  # text between the blocks
+    for node in list(soup.contents):
+        if isinstance(node, Tag) and node.name in _BLOCK_TAGS:
+            parts += [_extract_inline_text(loose), _extract_block_text(node)]
+            loose = soup.new_tag("span")
+        else:
+            loose.append(node)
+    parts.append(_extract_inline_text(loose))
+    return "\n\n".join(part for part in parts if part)
+
+
 def _extract_option_fields(elements: list[Tag]) -> dict[str, str]:
-    """Extract full description, type, default, and example from option body elements."""
+    """Extract description, type, default, example and declarations from option body elements."""
     description_parts: list[str] = []
     type_info = ""
     default_info = ""
     example_info = ""
+    declared: list[str] = []
     section = "description"
 
     for elem in elements:
@@ -260,49 +318,32 @@ def _extract_option_fields(elements: list[Tag]) -> dict[str, str]:
             if label_text == "Type:" or full_text.startswith("Type:"):
                 section = "type"
                 type_info = full_text.removeprefix("Type:").strip()
-            elif label_text == "Default:" or full_text.startswith("Default:"):
-                section = "default"
-                inline = full_text.removeprefix("Default:").strip()
-                if inline:
-                    default_info = inline
-            elif label_text == "Example:" or full_text.startswith("Example:"):
-                section = "example"
-                inline = full_text.removeprefix("Example:").strip()
-                if inline:
-                    example_info = inline
-            elif label_text in {"Declared by:", "Defined by:"} or full_text.startswith(("Declared by:", "Defined by:")):
-                section = "declared"
-            elif section == "description" and full_text:
-                description_parts.append(full_text)
-        elif elem.name == "pre":
-            code_text = _extract_code_block_text(elem)
-            if not code_text:
                 continue
-            if section == "default" and not default_info:
-                default_info = code_text
-            elif section == "example" and not example_info:
-                example_info = code_text
-            elif section == "description":
-                description_parts.append(code_text)
-        elif elem.name == "dl" and section == "description":
-            items: list[str] = []
-            for dt in elem.find_all("dt", recursive=False):
-                term = _extract_inline_text(dt)
-                dd = dt.find_next_sibling("dd")
-                detail = _extract_inline_text(dd) if isinstance(dd, Tag) else ""
-                if term and detail:
-                    items.append(f"- {term}: {detail}")
-                elif term:
-                    items.append(f"- {term}")
-            if items:
-                description_parts.append("\n".join(items))
-        elif elem.name in {"ul", "ol"} and section == "description":
-            items = [f"- {text}" for li in elem.find_all("li", recursive=False) if (text := _extract_inline_text(li))]
-            if items:
-                description_parts.append("\n".join(items))
+            if label_text == "Default:" or full_text.startswith("Default:"):
+                section = "default"
+                default_info = full_text.removeprefix("Default:").strip() or default_info
+                continue
+            if label_text == "Example:" or full_text.startswith("Example:"):
+                section = "example"
+                example_info = full_text.removeprefix("Example:").strip() or example_info
+                continue
+            if label_text in {"Declared by:", "Defined by:"} or full_text.startswith(("Declared by:", "Defined by:")):
+                section = "declared"
+                continue
         elif elem.name == "span" and "term" in (elem.get("class") or []) and "Type:" in elem.get_text():
             section = "type"
             type_info = _extract_inline_text(elem).removeprefix("Type:").strip()
+            continue
+
+        if section == "declared":
+            declared += [str(link["href"]) for link in elem.find_all("a", href=True)]
+        elif elem.name in _BLOCK_TAGS and (text := _extract_block_text(elem)):
+            if section == "description":
+                description_parts.append(text)
+            elif section == "default":
+                default_info = default_info or text
+            elif section == "example":
+                example_info = example_info or text
 
     fields: dict[str, str] = {
         "description": "\n\n".join(description_parts),
@@ -312,6 +353,8 @@ def _extract_option_fields(elements: list[Tag]) -> dict[str, str]:
         fields["default"] = default_info
     if example_info:
         fields["example"] = example_info
+    if declared:
+        fields["declared_in"] = ", ".join(declared)
     return fields
 
 
@@ -322,7 +365,7 @@ def _parse_home_manager_mdbook(soup: BeautifulSoup, query: str, prefix: str, lim
     for heading in soup.select('h2[id^="opt-"]'):
         anchor = heading.find("a", class_="header")
         target = anchor if isinstance(anchor, Tag) else heading
-        name = _extract_heading_option_name(target)
+        name = _extract_heading_option_name(target).translate(_STRAIGHT_QUOTES)
         if not name or not _option_matches(name, query, prefix):
             continue
 

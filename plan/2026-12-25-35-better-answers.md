@@ -202,6 +202,9 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - Step 1: upstream's changelog entries for v3.2.1 and v3.2.2 are not copied. The
   merged commits are listed by the fork's own next release.
 - Step 2: at most 20 programs are listed, with the total. `coreutils` has 108.
+- Step 3: `strip_html` stays the one-line form for search results. A new
+  `html_to_text` in `mcp_nixos/utils.py` gives the long form with lists and code
+  lines. "Declared in" shows web addresses, as the nixarchy source does.
 
 ## Evidence
 
@@ -210,6 +213,9 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - 2 red: `pytest tests/test_nixos_lookup.py` without the change → 4 failed, 25 passed
 - 2: offline suite → 697 passed; live suite → 82 passed, 1 skipped; ruff and mypy → exit 0; `nix build -L` → 694 passed, 3 skipped
 - 2: live `haskellPackages.paragon` → `Warning (broken): This package is broken.`; live `ripgrep` → no warning, with programs, outputs and source
+- 3 red: `pytest tests/test_html_sources.py -k CompleteOptionDocs` without the change → 10 failed, 2 passed
+- 3: offline suite → 709 passed; live suite → 82 passed, 1 skipped (GitHub rate limit); ruff and mypy → exit 0; `nix build -L` → 706 passed, 3 skipped
+- 3: the same saved live pages before and after → 5,732 Home Manager, 1,169 nix-darwin and 18,297 Nixvim options both times; 192 more Home Manager defaults; "Declared in" on 5,646 and 1,169 options
 
 ## Review triage
 
