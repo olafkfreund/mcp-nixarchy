@@ -4,47 +4,76 @@ import os
 import re
 from contextlib import suppress
 from datetime import UTC, datetime
+from http.cookiejar import DefaultCookiePolicy
+from types import TracebackType
 from typing import Any, TypedDict
 
 import requests
 from bs4 import BeautifulSoup
-from bs4.element import Tag
+from bs4.element import CData, NavigableString, PageElement, Tag
 from requests.adapters import HTTPAdapter
-from urllib3.exceptions import ProtocolError
+from urllib3.exceptions import ProtocolError, ReadTimeoutError
 from urllib3.util.retry import Retry
 
 from .config import DocumentParseError
 
+_ERROR_BODY_CHUNK_SIZE = 65_536
+_ERROR_BODY_DRAIN_LIMIT = 262_144  # 256 KiB cap before discarding the socket
+_HTTP_ALLOWED_METHODS = frozenset({"GET", "HEAD", "POST"})
+
 
 class _Retry(Retry):
-    """urllib3 drops a timeout in the body of a 502, 503 or 504 and retries. Read the body here so it is raised."""
+    """Status/keep-alive retry policy that propagates read timeouts and bounds error-body draining."""
 
     def increment(
-        self, method: str | None = None, url: str | None = None, response: Any = None, *args: Any, **kwargs: Any
+        self,
+        method: str | None = None,
+        url: str | None = None,
+        response: Any = None,
+        error: Exception | None = None,
+        _pool: Any = None,
+        _stacktrace: TracebackType | None = None,
     ) -> Retry:
-        # Not on the last attempt: that response goes to the caller unread.
-        if response is not None and self.total:
+        # Never retry read timeouts; re-raise directly so requests maps them to requests.Timeout.
+        if isinstance(error, ReadTimeoutError):
+            raise error.with_traceback(_stacktrace)
+        # Drain retryable error bodies here so a stalled body raises ReadTimeoutError instead of
+        # being swallowed by urllib3's drain_conn(), while capping bytes so huge/trickling bodies
+        # cannot hold a worker thread indefinitely.
+        if response is not None and response.status in self.status_forcelist and self.total:
+            drained = 0
             with suppress(ProtocolError):  # a cut-off body is still retried
-                while response.read(65536, decode_content=False):  # in parts: the body can be large
-                    pass
-        return super().increment(method, url, response, *args, **kwargs)
+                while chunk := response.read(_ERROR_BODY_CHUNK_SIZE, decode_content=False):
+                    drained += len(chunk)
+                    if drained >= _ERROR_BODY_DRAIN_LIMIT:
+                        response.close()
+                        response.release_conn()
+                        break
+        return super().increment(method, url, response, error, _pool, _stacktrace)
 
 
-# Shared across to_thread workers: the connection pool is thread-safe and no API used sets cookies.
-# raise_on_status=False hands the last 5xx response back so callers' raise_for_status() still decides.
-# read=False: a slow response is not retried and still raises Timeout (read=0 would raise ConnectionError).
-# respect_retry_after_header=False: an upstream Retry-After must not park a worker, possibly holding a cache lock.
+# One stateless session for all requests: reuses connections and retries transient 502/503/504
+# plus a single stale keep-alive ProtocolError (e.g. RemoteDisconnected).
+# - Cookie persistence is disabled so HTTP remains stateless and thread-safe across workers.
+# - connect=0, other=0: unreachable hosts and TLS errors fail fast without tripling timeouts.
+# - read=1: allows one retry on stale keep-alive disconnects; ReadTimeoutError is re-raised above.
+# - raise_on_status=False: callers get the last response so raise_for_status() still decides.
+# - respect_retry_after_header=False: a long Retry-After must not hold up a worker thread.
 HTTP = requests.Session()
+HTTP.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
 _adapter = HTTPAdapter(
+    pool_connections=16,
     max_retries=_Retry(
         total=2,
-        read=False,
+        connect=0,
+        read=1,
+        other=0,
         backoff_factor=0.3,
         status_forcelist=(502, 503, 504),
-        allowed_methods=None,
+        allowed_methods=_HTTP_ALLOWED_METHODS,
         raise_on_status=False,
         respect_retry_after_header=False,
-    )
+    ),
 )
 HTTP.mount("https://", _adapter)
 HTTP.mount("http://", _adapter)
@@ -142,9 +171,70 @@ def _extract_heading_option_name(node: Tag) -> str:
     return "".join(parts).strip()
 
 
+_INLINE_BREAK_TAGS = frozenset(
+    {
+        "address",
+        "article",
+        "aside",
+        "blockquote",
+        "br",
+        "caption",
+        "dd",
+        "details",
+        "div",
+        "dl",
+        "dt",
+        "figcaption",
+        "figure",
+        "footer",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "hr",
+        "li",
+        "main",
+        "nav",
+        "ol",
+        "p",
+        "pre",
+        "section",
+        "summary",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "tr",
+        "ul",
+    }
+)
+_INLINE_SKIP_TAGS = frozenset({"script", "style", "template"})
+_INLINE_TEXT_TYPES = (NavigableString, CData)
+
+
 def _extract_inline_text(tag: Tag) -> str:
-    """Extract readable inline text from a paragraph without splitting around <code>."""
-    return " ".join(tag.get_text("").replace("\xa0", " ").split())
+    """Extract readable text without splitting inline tags like <code>."""
+    parts: list[str] = []
+    stack: list[PageElement | None] = list(reversed(tag.contents))
+    while stack:
+        node = stack.pop()
+        if node is None:
+            parts.append(" ")
+        elif isinstance(node, Tag):
+            if node.name in _INLINE_SKIP_TAGS:
+                continue
+            if node.name in _INLINE_BREAK_TAGS:
+                parts.append(" ")
+                stack.append(None)
+            stack.extend(reversed(node.contents))
+        elif type(node) in _INLINE_TEXT_TYPES:
+            parts.append(str(node))
+    return " ".join("".join(parts).split())
 
 
 def _extract_code_block_text(tag: Tag) -> str:

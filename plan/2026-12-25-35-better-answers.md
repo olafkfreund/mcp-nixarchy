@@ -195,11 +195,17 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 
 ## Deviations
 
-None yet.
+- Step 1: twelve files conflicted, not seven. The fork's retry setup in
+  `mcp_nixos/utils.py` is replaced by upstream's, which adds a cookie policy and
+  limits on connecting and on reading error pages. Four tests of the old setup in
+  `tests/test_main.py` are removed; `tests/test_http_session.py` covers each case.
+- Step 1: upstream's changelog entries for v3.2.1 and v3.2.2 are not copied. The
+  merged commits are listed by the fork's own next release.
 
 ## Evidence
 
-None yet.
+- 1: offline suite → 693 passed; live suite → 82 passed; ruff and mypy → exit 0; `nix build -L` → 690 passed, 3 skipped
+- 1: `git diff origin/main -- .github pyproject.toml` → empty
 
 ## Review triage
 
