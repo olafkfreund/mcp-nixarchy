@@ -270,3 +270,5 @@ step 3. After the release, pin nixarchy back to v5.0.0.
 - codex-diff r6 F6 the host of a self-managed forge is missing => fixed, with a test
 - codex-diff r7: 1 findings (step 7, agent-mcp run 74f7d460-c807-4535-8901-45556e4df54e)
 - codex-diff r7 F1 [blocker] a cached hash with a mistyped name is reported as cached => fixed, the name in the cache answer is compared, with a test
+- codex-diff r8: 1 findings (step 8, agent-mcp run 1bfbba1c-b6ec-4371-aa99-50927dbe8a6e)
+- codex-diff r8 F1 a repeated search word no longer counts twice => fixed, with a test

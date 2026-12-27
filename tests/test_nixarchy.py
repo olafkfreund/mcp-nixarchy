@@ -228,6 +228,10 @@ class TestDocsSearchWords:
         assert search(term, page=f"# Page\nabout {term} here") == ["page"]
         assert search(term, page=f"# Page\nsee `{term}`") == ["page"]
 
+    def test_a_repeated_term_counts_twice(self, search):
+        pages = {"a": "# A\nsteam " + "controller " * 4, "b": "# B\n" + "steam " * 3 + "controller"}
+        assert search("steam steam controller", **pages)[:2] == ["b", "a"]
+
     def test_a_word_after_a_symbol_or_underscore(self, search):
         assert search("manager", page="# Page\nhome-manager") == ["page"]
         assert search("allow", page="# Page\nMCP_ALLOW_X") == ["page"]

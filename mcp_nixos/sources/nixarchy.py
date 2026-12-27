@@ -33,7 +33,7 @@ def _search_nixarchy_docs(query: str, limit: int) -> str:
     try:
         pages, warning = nixarchy_docs_cache.get_pages()
         note = f"\n\n{warning}" if warning else ""
-        terms = [_term_pattern(t) for t in dict.fromkeys(query.casefold().split())]
+        terms = [_term_pattern(t) for t in query.casefold().split()]
         scored = []
         for page_id, (title, body) in pages.items():
             title_cf, body_cf = title.casefold(), body.casefold()
