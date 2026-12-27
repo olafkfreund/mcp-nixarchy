@@ -288,7 +288,7 @@ class TestSearchRobustnessIntegration:
     @pytest.mark.asyncio
     async def test_search_overlong_query_is_truncated(self):
         """Overlong query must be truncated to _MAX_QUERY_LEN without error."""
-        long_query = "firefox" + "x" * 500
+        long_query = "firefox" + "x" * 400  # over 500 characters the tool refuses it
         result = await nix_fn(action="search", query=long_query, type="packages", limit=3)
         assert_plain_text(result)
         assert "API error" not in result

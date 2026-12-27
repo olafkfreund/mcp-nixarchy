@@ -87,6 +87,7 @@ MAX_STORE_ENTRIES = 10_000
 # Default and maximum line limits
 DEFAULT_LINE_LIMIT = 500
 MAX_LINE_LIMIT = 2000
+MAX_QUERY_LENGTH = 500
 # Known sources (to distinguish from flake paths)
 KNOWN_SOURCES = {
     "nixos",

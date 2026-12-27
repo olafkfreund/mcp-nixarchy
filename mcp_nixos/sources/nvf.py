@@ -15,6 +15,7 @@ from typing import Final, TypedDict
 from ..caches import nvf_cache
 from ..config import APIError
 from ..utils import error, score_option_match
+from .base import find_option, similar_options
 
 NVF_SOURCE: Final = "nvf"
 NVF_DISPLAY_NAME: Final = "NVF"
@@ -178,20 +179,11 @@ def _info_nvf(name: str) -> str:
         display_name = name.strip()
         canonical_name = normalize_nvf_option_path(name)
 
-        for option in options:
-            if option["name"] == canonical_name:
-                return _format_nvf_option(option)
+        option, note = find_option(options, canonical_name)
+        if option:
+            return note + _format_nvf_option(option)
 
-        canonical_lower = canonical_name.casefold()
-        for option in options:
-            if option["name"].casefold() == canonical_lower:
-                return _format_nvf_option(option)
-
-        similar = sorted(
-            (option["name"] for option in options if canonical_lower in option["name"].casefold()),
-            key=str.casefold,
-        )[:5]
-        if similar:
+        if similar := similar_options(options, canonical_name):
             return error(f"Option '{display_name}' not found. Similar: {', '.join(similar)}", "NOT_FOUND")
         return error(f"NVF option '{display_name}' not found", "NOT_FOUND")
     except APIError:

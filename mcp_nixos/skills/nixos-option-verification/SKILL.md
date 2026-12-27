@@ -48,5 +48,5 @@ Do not mix module systems: an option that exists in Home Manager (e.g., `program
 
 ## Step 3: Match the User's Channel (and Know Channel Scope)
 
-- If the repo pins a stable nixpkgs release (e.g., `nixos-26.05` or `nixos-26.11` in `flake.nix`), check `nix {"action": "channels"}` and pass the bare release string **without** `nixos-` (e.g., `"channel": "26.05"`, not `"nixos-26.05"`).
-- `channel` applies **only** to `source="nixos"`. `home-manager`, `darwin`, `nixvim`, and `nvf` always query their latest upstream option docs; if a repo pins an older Home Manager / darwin flake input and you need the exact locked module definitions, inspect it with `nix {"action": "flake-inputs", ...}`.
+- If the repo pins a stable nixpkgs release (e.g., `nixos-26.05` or `nixos-26.11` in `flake.nix`), check `nix {"action": "channels"}` and pass that release (`"channel": "26.05"`; `"nixos-26.05"` works too).
+- `channel` applies **only** to `source="nixos"`. `home-manager`, `darwin`, `nixvim`, and `nvf` always query their latest upstream option docs, and the answer says when a channel was ignored; if a repo pins an older Home Manager / darwin flake input and you need the exact locked module definitions, inspect it with `nix {"action": "flake-inputs", ...}`.

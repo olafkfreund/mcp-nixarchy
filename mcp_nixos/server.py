@@ -52,6 +52,7 @@ from .config import (
     KNOWN_SOURCES,
     MAX_FILE_SIZE,
     MAX_LINE_LIMIT,
+    MAX_QUERY_LENGTH,
     NIXDEV_BASE_URL,
     NIXDEV_SEARCH_INDEX,
     NIXHUB_API,
@@ -277,9 +278,11 @@ async def nix(
         "package, option. For flake-inputs, one of: list, ls, read. For store, one of: "
         "ls, read. Ignored by most other sources.",
     ] = "packages",
-    channel: Annotated[str, "NixOS channel: unstable (default), stable, or a release like 26.11 or 26.05."] = (
-        "unstable"
-    ),
+    channel: Annotated[
+        str,
+        "NixOS channel: unstable (default), stable, or a release like 26.11 or 26.05. "
+        "Only source=nixos has channels; other sources say so when they ignore it.",
+    ] = "unstable",
     limit: Annotated[
         int | None,
         "Max results, 1-100. flake-inputs and store ls/read allow 1-2000. "
@@ -346,6 +349,32 @@ async def nix(
         canonical attribute wins and the response flags the disambiguation explicitly.
       - Omit parameters you don't need; do not pass empty strings for optional args.
     """
+    query = query.strip()
+    takes_path = action in ("flake-inputs", "store")
+    if not takes_path and (problem := _query_too_long(query)):
+        return problem
+    asked_channel = channel.strip()
+    channel = re.sub(r"^(nixos|nixpkgs)-", "", asked_channel.casefold())
+
+    result = await _run_action(action, query, source, type, channel, limit, version, system)
+
+    uses_channel = takes_path or action == "channels" or (source == "nixos" and action != "cache" and type != "flakes")
+    if channel == "unstable" or uses_channel or result.startswith("Error"):
+        return result
+    ignored_by = "action=cache" if action == "cache" else "type=flakes" if source == "nixos" else f"source={source}"
+    return f"Note: channel '{asked_channel}' was ignored; {ignored_by} has no channels.\n\n{result}"
+
+
+def _query_too_long(query: str) -> str:
+    if len(query) <= MAX_QUERY_LENGTH:
+        return ""
+    return error(f"Query too long ({len(query)} characters). The limit is {MAX_QUERY_LENGTH}.")
+
+
+async def _run_action(
+    action: str, query: str, source: str, type: str, channel: str, limit: int | None, version: str, system: str
+) -> str:
+    """Check the arguments of one `nix` call and send it to its source."""
     # Limit validation: flake-inputs/store ls and read allow up to 2000, others limited to 100
     if action in ("flake-inputs", "store") and type in ("ls", "read"):
         if limit is not None and not 1 <= limit <= MAX_LINE_LIMIT:
@@ -583,8 +612,11 @@ async def nix_versions(
     nix(action="search", source="nixhub", query=...) if unsure). Omit `version` to list
     recent versions (up to `limit`, max 50).
     """
-    if not package or not package.strip():
+    package = package.strip()
+    if not package:
         return error("Package name required")
+    if problem := _query_too_long(package):
+        return problem
     if not re.match(r"^[a-zA-Z0-9\-_.]+$", package):
         return error("Invalid package name")
     if not 1 <= limit <= 50:
