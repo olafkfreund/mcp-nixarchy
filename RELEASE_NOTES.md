@@ -1,5 +1,24 @@
 # Changelog
 
+## [5.1.0](https://github.com/olafkfreund/mcp-nixarchy/compare/v5.0.0...v5.1.0) (2026-12-27)
+
+
+### Features
+
+* accept small slips in names, channels and spaces ([#35](https://github.com/olafkfreund/mcp-nixarchy/issues/35)) ([#40](https://github.com/olafkfreund/mcp-nixarchy/issues/40)) ([1dff7fe](https://github.com/olafkfreund/mcp-nixarchy/commit/1dff7fecb463cf9839b4dfd159289fad2577d2f2))
+* check a store path in the binary cache ([#35](https://github.com/olafkfreund/mcp-nixarchy/issues/35)) ([#43](https://github.com/olafkfreund/mcp-nixarchy/issues/43)) ([fbf133d](https://github.com/olafkfreund/mcp-nixarchy/commit/fbf133d4c444c4f7f2afee77283d1a891096d714))
+* list and read the sections of a wiki page ([#35](https://github.com/olafkfreund/mcp-nixarchy/issues/35)) ([#41](https://github.com/olafkfreund/mcp-nixarchy/issues/41)) ([5c45373](https://github.com/olafkfreund/mcp-nixarchy/commit/5c45373944d4d686893541c638e5204040fc1f8e))
+* match manual search terms where a word begins ([#35](https://github.com/olafkfreund/mcp-nixarchy/issues/35)) ([#44](https://github.com/olafkfreund/mcp-nixarchy/issues/44)) ([dbdbcf3](https://github.com/olafkfreund/mcp-nixarchy/commit/dbdbcf31614426494932a83b1a2243b4488af008))
+* show complete option docs ([#35](https://github.com/olafkfreund/mcp-nixarchy/issues/35)) ([#39](https://github.com/olafkfreund/mcp-nixarchy/issues/39)) ([2ea86e8](https://github.com/olafkfreund/mcp-nixarchy/commit/2ea86e853fdb4f7abc8ed48249c81685a039d78a))
+* show flake.lock without starting nix ([#35](https://github.com/olafkfreund/mcp-nixarchy/issues/35)) ([#42](https://github.com/olafkfreund/mcp-nixarchy/issues/42)) ([af4c217](https://github.com/olafkfreund/mcp-nixarchy/commit/af4c2173f5a732cf91915c310b67ae317d6899a9))
+* warn about broken, deprecated and soon removed packages ([#35](https://github.com/olafkfreund/mcp-nixarchy/issues/35)) ([#37](https://github.com/olafkfreund/mcp-nixarchy/issues/37)) ([9097b80](https://github.com/olafkfreund/mcp-nixarchy/commit/9097b807ba283300403a32ee0f10550525a776e4))
+
+
+### Bug Fixes
+
+* merge upstream mcp-nixos v3.2.2 ([#35](https://github.com/olafkfreund/mcp-nixarchy/issues/35)) ([c262c3f](https://github.com/olafkfreund/mcp-nixarchy/commit/c262c3fa040753b3dfe4aff2d1083459af1374c2))
+* merge upstream mcp-nixos v3.2.2 ([#35](https://github.com/olafkfreund/mcp-nixarchy/issues/35)) ([#36](https://github.com/olafkfreund/mcp-nixarchy/issues/36)) ([c262c3f](https://github.com/olafkfreund/mcp-nixarchy/commit/c262c3fa040753b3dfe4aff2d1083459af1374c2))
+
 ## [5.0.0](https://github.com/olafkfreund/mcp-nixarchy/compare/v4.0.2...v5.0.0) (2026-12-25)
 
 
