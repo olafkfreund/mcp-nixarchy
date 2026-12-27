@@ -3,9 +3,11 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
+from bs4 import BeautifulSoup
+from bs4.element import Tag
 from mcp_nixos.caches import APIError, HtmlOptionsCache, darwin_cache, home_manager_cache
 from mcp_nixos.sources.base import (
     _browse_options,
@@ -13,7 +15,14 @@ from mcp_nixos.sources.base import (
     _search_html_options,
     _stats_html_options,
 )
-from mcp_nixos.utils import DocumentParseError, _extract_inline_text, _extract_option_fields, score_option_match
+from mcp_nixos.utils import (
+    DocumentParseError,
+    _extract_inline_text,
+    _extract_option_fields,
+    html_to_text,
+    parse_html_options,
+    score_option_match,
+)
 
 # The GH #190 scenario: alphabetically-earlier substring matches used to crowd
 # out the programs.git.* namespace for the query "git".
@@ -476,3 +485,80 @@ class TestExtractInlineText:
         tag = BeautifulSoup(html, "html.parser").find()
         assert isinstance(tag, Tag)
         assert _extract_inline_text(tag) == "ok"
+
+
+def _fields(html: str) -> dict[str, str]:
+    return _extract_option_fields([t for t in BeautifulSoup(html, "html.parser").children if isinstance(t, Tag)])
+
+
+@pytest.mark.unit
+class TestCompleteOptionDocs:
+    """Pieces of the real Home Manager, nix-darwin and Nixvim pages."""
+
+    def test_admonitions_and_lists_inside_div(self):
+        fields = _fields(
+            "<p>When to start.</p>"
+            '<div class="caution"><h3 class="title">Caution</h3><p>An empty set means every minute.</p></div>'
+            '<div class="itemizedlist"><ul><li><p><code>lib</code>: The library.</p></li></ul></div>'
+            '<div class="variablelist"><dl><dt>Standard</dt><dd><p>No limits.</p></dd></dl></div>'
+            '<p><span class="emphasis"><em>Type:</em></span> string</p>'
+        )
+        assert fields["description"] == (
+            "When to start.\n\nCaution: An empty set means every minute.\n\n"
+            "- lib: The library.\n\n- Standard: No limits."
+        )
+        assert fields["type"] == "string"
+
+    def test_list_as_default(self):
+        fields = _fields(
+            "<p><em>Default:</em></p><ul><li><code>a</code>, if set, else</li><li><code>b</code></li></ul>"
+            '<p><em>Declared by:</em></p><div style="break-before: page"></div>'
+        )
+        assert fields["default"] == "- a, if set, else\n- b"
+
+    @pytest.mark.parametrize(
+        "html",
+        [
+            '<ul><li><a href="https://x.example/a.nix">&lt;a.nix&gt;</a></li>'
+            '<li><a href="https://x.example/b.nix">&lt;b.nix&gt;</a></li></ul>',
+            '<table class="simplelist"><tr><td><code><a href="https://x.example/a.nix">\n&lt;a.nix&gt;\n</a></code></td></tr>'
+            '<tr><td><code><a href="https://x.example/b.nix">b</a></code></td></tr></table>',
+        ],
+    )
+    def test_declared_in(self, html):
+        fields = _fields(f"<p>Text.</p><p><em>Declared by:</em></p>{html}")
+        assert fields["declared_in"] == "https://x.example/a.nix, https://x.example/b.nix"
+        assert fields["description"] == "Text."
+
+    def test_empty_option_link_shows_the_option_name(self):
+        fields = _fields('<p>See <a href="#opt-programs.neovim.plugins._.runtime._name_.source"></a>.</p>')
+        assert fields["description"] == "See programs.neovim.plugins.*.runtime.<name>.source."
+
+    def test_option_names_have_straight_quotes(self):
+        html = '<h2 id="opt-x"><a class="header" href="#opt-x">x.“com.apple.Safari”.y</a></h2><p>Text.</p>'
+        with patch("mcp_nixos.utils.HTTP.get", return_value=Mock(content=html.encode())):
+            assert (
+                parse_html_options("https://example.org/home-manager/print.html")[0]["name"] == 'x."com.apple.Safari".y'
+            )
+
+    @pytest.mark.parametrize(
+        ("html", "expected"),
+        [
+            ("<span>pkgs</span><span>.</span><span><span>wl-clipboard</span></span>\n", "pkgs.wl-clipboard"),
+            ("<span>{</span>\n  <span>a</span> = 1;\n<span>}</span>", "{\n  a = 1;\n}"),
+            (
+                "<p>Wrapped <code>Neovim</code>.</p>\n<blockquote>\n<p>[!NOTE]\nAlso checks.</p>\n</blockquote>",
+                "Wrapped Neovim.\n\nNote: Also checks.",
+            ),
+            ("<blockquote><p>A quote.</p></blockquote>", "A quote."),
+            ("<blockquote>Use <code>foo</code> only.</blockquote>", "Use foo only."),
+            (
+                "<ul><li><p>Unzip:</p><pre><code>unzip x\n# Unix\nchmod +x y\n</code></pre></li><li>two</li></ul>",
+                "- Unzip:\n\n  unzip x\n  # Unix\n  chmod +x y\n- two",
+            ),
+            ("loose <code>a</code> text<ul><li>one</li></ul>", "loose a text\n\n- one"),
+            (None, ""),
+        ],
+    )
+    def test_html_to_text(self, html, expected):
+        assert html_to_text(html) == expected

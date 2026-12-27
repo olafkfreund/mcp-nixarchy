@@ -5,7 +5,7 @@ from typing import Any
 
 from ..caches import nixvim_cache
 from ..config import APIError
-from ..utils import error, score_option_match, strip_html
+from ..utils import error, html_to_text, score_option_match, strip_html
 
 
 def _search_nixvim(query: str, limit: int) -> str:
@@ -94,15 +94,15 @@ def _format_nixvim_option(opt: dict[str, Any]) -> str:
     if opt.get("type"):
         lines.append(f"Type: {opt['type']}")
 
-    desc = strip_html(opt.get("description", ""))
+    desc = html_to_text(opt.get("description", ""))
     if desc:
         lines.append(f"Description: {desc}")
 
-    default = strip_html(opt.get("default", ""))
+    default = html_to_text(opt.get("default", ""))
     if default:
         lines.append(f"Default: {default}")
 
-    example = strip_html(opt.get("example", ""))
+    example = html_to_text(opt.get("example", ""))
     if example:
         # Truncate long examples
         if len(example) > 500:
