@@ -12,7 +12,7 @@ mcp-nixarchy (a fork of utensils/mcp-nixos) is a Model Context Protocol (MCP) se
   - `mcp_nixos/server.py` - MCP tools, tool routing, and main entry point.
   - `mcp_nixos/config.py` - Configuration constants (API URLs, auth, limits).
   - `mcp_nixos/caches.py` - Process-local cache implementations (channels, nixvim, NVF, noogle, nix.dev).
-  - `mcp_nixos/utils.py` - Shared utility functions (HTML parsing, formatting, file I/O).
+  - `mcp_nixos/utils.py` - Shared stateless HTTP session (`HTTP`) and utility functions (HTML parsing, formatting, file I/O).
   - `mcp_nixos/sources/` - Data source implementations (one module per source):
     - `base.py` - Channel helpers, Elasticsearch queries, browsing utilities.
     - `nixos.py` - NixOS packages/options search, info, stats.
@@ -176,7 +176,7 @@ pytest tests/ -k "nixos" -v
 1. **Channel Resolution**: The server dynamically discovers available NixOS channels on startup. "stable" always maps to the current stable release.
 2. **Error Handling**: All tools return helpful plain text error messages. API failures gracefully degrade.
 3. **Process-local Caching**: There is no persistent cache or database. Catalogue-style sources such as Home Manager, nix-darwin, Nixvim, NVF, Noogle, and nix.dev are cached in memory for the lifetime of the server process; other queries hit live APIs.
-4. **Async Everything**: Version 1.0.1 migrated to FastMCP (currently FastMCP 4.x on MCP SDK 2.x, which speaks protocol revision 2026-07-28; `fastmcp>=4.0.0,<5` in `pyproject.toml`). All tools are async functions. All blocking HTTP calls and file I/O are wrapped in `asyncio.to_thread()` to prevent blocking the event loop.
+4. **Async Everything**: Version 1.0.1 migrated to FastMCP (currently FastMCP 4.x on MCP SDK 2.x, which speaks protocol revision 2026-07-28; `fastmcp>=4.0.0,<5` in `pyproject.toml`). All tools are async functions. All blocking HTTP calls (`utils.HTTP`) and file I/O are wrapped in `asyncio.to_thread()` to prevent blocking the event loop.
 5. **Plain Text Output**: All responses are formatted as human-readable plain text. Never return raw JSON or XML to users.
 6. **Environment Variables**:
    - `MCP_NIXOS_ELASTICSEARCH_URL` overrides the NixOS search backend for local testing.

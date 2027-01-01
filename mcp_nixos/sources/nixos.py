@@ -2,6 +2,7 @@
 
 import json
 import re
+from html import unescape
 from typing import Any
 
 from ..utils import HTTP, error
@@ -26,6 +27,33 @@ _OPTION_SEARCH_FIELDS: list[tuple[str, float]] = [
     ("option_name", 6.0),
     ("option_description", 1.0),
 ]
+
+
+_RENDERED_HTML_BR_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+_RENDERED_HTML_LI_RE = re.compile(r"<li(?:\s[^>]*)?>\s*", re.IGNORECASE)
+_RENDERED_HTML_TAG_RE = re.compile(
+    r"</?(?:rendered-html|p|code|a|div|em|li|ul|ol|pre|strong|span|blockquote|"
+    r"h[1-6]|br|hr|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|caption|img|sup|sub|"
+    r"del|ins|kbd|samp|var|small|mark|abbr|cite|q|s|u|b|i|figure|figcaption|"
+    r"details|summary|section|article|aside|header|footer|nav|main|"
+    r"option|literal|programlisting|replaceable|link|filename|command|envar|"
+    r"package|varname|citerefentry|refentrytitle|manvolnum)(?=[\s/>])[^>]*>",
+    re.IGNORECASE,
+)
+
+
+def _option_text(value: Any) -> str:
+    """Convert a ``<rendered-html>`` option field to plain text; other values are returned as-is."""
+    if not isinstance(value, str):
+        return "" if value is None else str(value)
+    if "<rendered-html>" not in value:
+        return value
+    text = _RENDERED_HTML_BR_RE.sub(" ", value)
+    text = _RENDERED_HTML_LI_RE.sub("- ", text)
+    # Strip only known HTML/DocBook tags so unescaped placeholders like "<name>" or
+    # "<generated from ...>" survive; unescape entities last so "&lt;name&gt;" stays intact.
+    return unescape(_RENDERED_HTML_TAG_RE.sub("", text)).strip()
+
 
 # Fields the phrase clause scores over for multi-word queries (upstream `phraseFields`).
 _PACKAGE_PHRASE_FIELDS = ["package_description^3", "package_longDescription^1"]
@@ -333,10 +361,7 @@ def _search_nixos(query: str, search_type: str, limit: int, channel: str) -> str
             elif search_type == "options":
                 name = src.get("option_name", "")
                 opt_type = src.get("option_type", "")
-                desc = src.get("option_description", "")
-                if desc and "<rendered-html>" in desc:
-                    desc = desc.replace("<rendered-html>", "").replace("</rendered-html>", "")
-                    desc = re.sub(r"<[^>]+>", "", desc).strip()
+                desc = _option_text(src.get("option_description", ""))
                 results.append(f"* {name}")
                 if opt_type:
                     results.append(f"  Type: {opt_type}")
@@ -594,16 +619,13 @@ def _info_nixos(name: str, info_type: str, channel: str) -> str:
             opt_type = src.get("option_type", "")
             if opt_type:
                 info.append(f"Type: {opt_type}")
-            desc = src.get("option_description", "")
+            desc = _option_text(src.get("option_description", ""))
             if desc:
-                if "<rendered-html>" in desc:
-                    desc = desc.replace("<rendered-html>", "").replace("</rendered-html>", "")
-                    desc = re.sub(r"<[^>]+>", "", desc).strip()
                 info.append(f"Description: {desc}")
-            default = src.get("option_default", "")
+            default = _option_text(src.get("option_default", ""))
             if default:
                 info.append(f"Default: {default}")
-            example = src.get("option_example", "")
+            example = _option_text(src.get("option_example", ""))
             if example:
                 info.append(f"Example: {example}")
             if declared := src.get("option_source"):
@@ -625,19 +647,22 @@ def _stats_nixos(channel: str) -> str:
         index = channels[channel]
         url = f"{NIXOS_API}/{index}/_count"
 
-        def _count(kind: str) -> int | None:
+        def count(doc_type: str) -> int | None:
             try:
-                resp = HTTP.post(url, json={"query": {"term": {"type": kind}}}, auth=NIXOS_AUTH, timeout=10)
+                resp = HTTP.post(url, json={"query": {"term": {"type": doc_type}}}, auth=NIXOS_AUTH, timeout=10)
                 resp.raise_for_status()
-                return int(resp.json()["count"])
+                raw = resp.json()["count"]
+                if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+                    return None
+                return raw
             except Exception:
                 return None
 
-        pkg_count, opt_count = _count("package"), _count("option")
+        pkg_count, opt_count = count("package"), count("option")
         if pkg_count is None and opt_count is None:
             return error("Failed to retrieve statistics")
-        pkgs = "unavailable" if pkg_count is None else f"{pkg_count:,}"
-        opts = "unavailable" if opt_count is None else f"{opt_count:,}"
-        return f"NixOS Statistics ({channel}):\n* Packages: {pkgs}\n* Options: {opts}"
+        packages = "unavailable" if pkg_count is None else f"{pkg_count:,}"
+        options = "unavailable" if opt_count is None else f"{opt_count:,}"
+        return f"NixOS Statistics ({channel}):\n* Packages: {packages}\n* Options: {options}"
     except Exception as e:
         return error(str(e))
