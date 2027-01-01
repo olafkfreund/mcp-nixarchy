@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 45
 tiers:
   1: "standard — a merge with two code conflicts, covered by both test suites"
