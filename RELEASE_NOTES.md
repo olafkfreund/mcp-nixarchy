@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.1.1](https://github.com/olafkfreund/mcp-nixarchy/compare/v5.1.0...v5.1.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* accept trailing dots when browsing Home Manager and nix-darwin options ([#246](https://github.com/olafkfreund/mcp-nixarchy/issues/246)) ([fb665b4](https://github.com/olafkfreund/mcp-nixarchy/commit/fb665b4db8787b659e3e1e49e2dd737eae1b13cf))
+* harden stats count validation and rendered-html placeholder handling ([#244](https://github.com/olafkfreund/mcp-nixarchy/issues/244)) ([2a5a817](https://github.com/olafkfreund/mcp-nixarchy/commit/2a5a8178b409a91c7835ad437ea506a4e755cda6))
+* merge upstream mcp-nixos v3.2.4 ([#45](https://github.com/olafkfreund/mcp-nixarchy/issues/45)) ([d2b54f7](https://github.com/olafkfreund/mcp-nixarchy/commit/d2b54f75d7f1a1120239505c4ad16cb5d2eac81c))
+* merge upstream mcp-nixos v3.2.4 ([#45](https://github.com/olafkfreund/mcp-nixarchy/issues/45)) ([#46](https://github.com/olafkfreund/mcp-nixarchy/issues/46)) ([61bf77e](https://github.com/olafkfreund/mcp-nixarchy/commit/61bf77edb1cb9b530a3cb901a20b93814922d1a3))
+* **nixos:** return rendered-html option fields as plain text ([#242](https://github.com/olafkfreund/mcp-nixarchy/issues/242)) ([893680b](https://github.com/olafkfreund/mcp-nixarchy/commit/893680bf0c8c2089418961bfed932357ab4d4951))
+* show unavailable for a failed stats count ([#241](https://github.com/olafkfreund/mcp-nixarchy/issues/241)) ([5c24a2a](https://github.com/olafkfreund/mcp-nixarchy/commit/5c24a2ab60375112c34a40f738dd301bf3220398))
+
 ## [5.1.0](https://github.com/olafkfreund/mcp-nixarchy/compare/v5.0.0...v5.1.0) (2026-12-27)
 
 
