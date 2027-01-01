@@ -29,8 +29,8 @@ something v5.1.0 gets wrong. Checked on 2027-01-01 with the installed server:
 
 ## Proposed outcome
 
-- **O1.** NixOS option defaults, examples and descriptions contain no `<rendered-html>` markup and no HTML entities.
-- **O2.** A stats count that is missing, negative or not a whole number shows as `unavailable`, and a real zero shows as `0`.
+- **O1.** NixOS option fields that the index stores as `<rendered-html>` come back as plain text: no HTML tags, entities decoded, and placeholders such as `<name>` kept. Fields without that wrapper stay exactly as written.
+- **O2.** When one NixOS stats count is missing, negative or not a whole number, it shows as `unavailable` and the other count is still shown; a real zero shows as `0`. When both fail, the answer is `Failed to retrieve statistics`. An invalid flake count answers `Flake indices not found`.
 - **O3.** What the fork already does better still works: browse accepts a trailing dot and any letter case, and option info shows "Declared in".
 - **O4.** The next upstream merge starts from v3.2.4.
 - **O5.** The release runs on p620, razer and p510.
@@ -44,12 +44,19 @@ Merge `6f45aa6` with a merge commit, as was done for v3.2.2 (#36). A trial merge
 |---|---|
 | `mcp_nixos/sources/base.py` (line 410) | The fork's `options_below(options, prefix)`. It already handles the trailing dot of upstream #246, and letter case as well. |
 | `mcp_nixos/sources/nixos.py`, `_stats_nixos` (line 650) | Upstream's `count()`. Same behaviour as the fork's `_count()`, with a stricter check of the value (#244). Taking it ends this conflict for later merges. |
+| `mcp_nixos/sources/base.py`, imports | Git adds upstream's `_option_matches` import without a conflict. Drop it: only the discarded side used it. |
 | `.release-please-manifest.json`, `pyproject.toml`, `RELEASE_NOTES.md` | The fork's. Release Please owns them. |
 | `README.md`, `AGENTS.md` | The fork's text, with upstream's new counts (150K+ packages, 26K+ options, NVF 2.6K+) and the two `utils.HTTP` mentions. |
 | `website/**` | Stays deleted. |
 
 The rest merges without conflict: `_option_text()` and its use in option search
 and info (#242), the flakes stats check (#244) and `_option_matches` (#246).
+
+`_option_text()` removes only known HTML tags, so that placeholders survive. An
+HTML tag missing from its list would stay visible. This does not happen today: on
+2027-01-01 the helper was run over all 26,314 options of the unstable index
+(26,388 wrapped fields), and what it left was text meant to be there, such as
+`<name>`, `<path>` and a description that talks about `<html>`. No extra handling is added.
 
 Rejected: cherry-picking only #242. It is smaller, but git would then offer the
 same 7 commits, and their conflicts, again at the next merge.
@@ -62,14 +69,15 @@ same function. The step therefore compares the result with `origin/main`.
 | Outcome | Proven by | When |
 |---|---|---|
 | O1 no markup in option fields | upstream's `TestRenderedHtmlOptionFields` and a live `info boot.initrd.compressor` | pre-merge |
-| O2 stats counts | upstream's `TestStatsCountHandling` | pre-merge |
+| O2 stats counts | upstream's `TestStatsCountHandling`, plus one added case for the count `1.5` | pre-merge |
 | O3 fork behaviour kept | the fork's own tests, unchanged, and upstream's `test_browse_prefix_with_trailing_dot` | pre-merge |
 | O4 next merge starts from v3.2.4 | `git merge-base --is-ancestor 6f45aa6 origin/main` after the merge | post-merge |
 | O5 release on all three hosts | the installed server on each host reports the new version and answers live queries | post-merge |
 
 ## Steps
 
-1. Merge `6f45aa6` and resolve the conflicts as in the Design table.
+1. Merge `6f45aa6` and resolve the conflicts as in the Design table. Add the
+   count `1.5` to the cases of `test_stats_nixos_count_handling`.
    → verify by the full offline suite, the live tests, ruff, mypy, `nix build`,
    `nix flake check`, the live `info boot.initrd.compressor`, and
    `git diff origin/main -- .github pyproject.toml .release-please-manifest.json RELEASE_NOTES.md website`
@@ -94,7 +102,8 @@ Each item waits for the one before it.
    p620, razer and p510, one at a time and announced on the agent bus. p510 is
    included by the owner's request of 2027-01-01 ("deployed and working on all hosts").
 5. On each host, run live queries against the installed server and check that
-   the Claude Code and Codex entries start the new version.
+   the Claude Code and Codex entries start the new version. On p510 the Codex entry
+   is a fixed store path until olafkfreund/nixos_config#4045 is done, so update it by hand.
 
 ## Tests
 
@@ -120,4 +129,8 @@ None yet.
 
 ## Review triage
 
-None yet.
+- codex-plan r1: 4 findings
+- codex-plan r1 F1 [blocker] O1 promises no entities in any field, but upstream's test keeps an unwrapped `&amp;` as written => fixed (plan/2027-01-01-45-merge-upstream-v3.2.4.md)
+- codex-plan r1 F2 [blocker] O2 leaves out the two error answers, and no test covers a fractional count => fixed (plan/2027-01-01-45-merge-upstream-v3.2.4.md)
+- codex-plan r1 F3 tags outside the helper's list, such as `<wbr>`, stay visible => rejected: none occurs in the 26,388 wrapped fields of the live index; recorded in Design
+- codex-plan r1 F4 the merge leaves an unused import in `base.py` => fixed (plan/2027-01-01-45-merge-upstream-v3.2.4.md)
