@@ -121,11 +121,19 @@ generation. Published tags are never moved.
 
 ## Deviations
 
-None yet.
+- The fork's README has no option counts, so upstream's new counts were not taken over.
 
 ## Evidence
 
-None yet.
+- 1: d2b54f7
+- 1: `pytest tests/ -m "not integration"` (in three parts) → 870 passed
+- 1: `pytest tests/ -m integration` → 83 passed, 1 skipped (GitHub API quota)
+- 1: `ruff check . && ruff format --check mcp_nixos tests && mypy mcp_nixos` → clean
+- 1: `nix build` and `nix flake check` → pass
+- 1: `git diff origin/main -- .github pyproject.toml .release-please-manifest.json RELEASE_NOTES.md website` → empty
+- O1: `info boot.initrd.compressor` on the new build → "Default: zstd if the kernel supports it (5.9+), gzip if not"; `TestRenderedHtmlOptionFields` passes
+- O2: `pytest tests/test_tools.py -k TestStatsCountHandling` → passes, with the added 1.5 case
+- O3: `browse home-manager Programs.Git.` on the new build → finds the options; the fork's tests are unchanged and pass
 
 ## Review triage
 
